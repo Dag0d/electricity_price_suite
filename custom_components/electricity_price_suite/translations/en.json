@@ -1,12 +1,47 @@
 {
   "title": "Electricity Price Suite",
+  "selector": {
+    "entry_type": {
+      "options": {
+        "timeline": "Price timeline",
+        "profile_logger": "Consumption profile logger"
+      }
+    },
+    "billing_slot_minutes": {
+      "options": {
+        "15": "15 minutes",
+        "60": "60 minutes"
+      }
+    },
+    "current_month_fixed_fee_mode": {
+      "options": {
+        "prorated": "Prorated",
+        "full": "Full"
+      }
+    }
+  },
   "config": {
     "step": {
+      "reauth_confirm": {
+        "title": "Replace API token",
+        "description": "Enter a new API token for the selected provider. Your timeline and its history will be kept.",
+        "data": {
+          "provider": "Price provider",
+          "token": "API token"
+        },
+        "data_description": {
+          "provider": "Select the provider whose token should be replaced.",
+          "token": "Enter a new token from the provider account."
+        }
+      },
       "user": {
         "title": "Electricity Price Suite",
         "description": "Choose what kind of suite entry you want to create.",
         "data": {
           "entry_type": "Entry type"
+        },
+        "data_description": {
+          "entry_type": "Choose a price timeline or a logger that learns appliance energy profiles."
         }
       },
       "profile_logger": {
@@ -20,6 +55,15 @@
           "auto_create_programs": "Auto-create unknown programs",
           "allowed_programs": "Allowed program keys",
           "blocked_programs": "Blocked program keys"
+        },
+        "data_description": {
+          "name": "A unique name for this profile logger.",
+          "energy_entity": "Select a total-increasing energy sensor that reports Wh or kWh.",
+          "slot_minutes": "Length of each segment in the recorded energy profile.",
+          "max_power_kw": "Reject samples whose calculated power exceeds this limit.",
+          "auto_create_programs": "Allow the logger to learn profiles for new program keys.",
+          "allowed_programs": "Leave empty to allow all programs that are not blocked.",
+          "blocked_programs": "Programs that should never be recorded."
         }
       },
       "timeline_core": {
@@ -30,6 +74,12 @@
           "billing_slot_minutes": "Billing resolution",
           "cache_retention_days": "Cache retention days",
           "round_decimals": "Round prices to decimals"
+        },
+        "data_description": {
+          "timeline_name": "A unique name for the tariff or use case this timeline represents.",
+          "billing_slot_minutes": "Choose the interval at which your electricity price changes.",
+          "cache_retention_days": "Number of days of price slots to keep for lookback statistics.",
+          "round_decimals": "Decimal places in displayed prices and consumption totals."
         }
       },
       "provider_count": {
@@ -37,6 +87,9 @@
         "description": "Choose how many providers should be configured for this timeline. The first provider you configure becomes Provider 1 and has the highest priority. Each additional provider acts as the next fallback in the order you configure them.",
         "data": {
           "provider_count": "Number of providers"
+        },
+        "data_description": {
+          "provider_count": "Add higher-priority providers first, followed by fallbacks."
         }
       },
       "provider_type": {
@@ -44,6 +97,9 @@
         "description": "Choose the provider for the next priority in the source chain. Only providers compatible with the selected billing resolution are shown.",
         "data": {
           "provider_type": "Provider"
+        },
+        "data_description": {
+          "provider_type": "Choose a price source for this position in the chain."
         }
       },
       "provider_tibber": {
@@ -53,6 +109,11 @@
           "token": "API token",
           "multiple_homes": "Account has multiple homes",
           "use_tibber_provider_final_price": "Use Tibber final price override"
+        },
+        "data_description": {
+          "token": "Use the API token from the provider account.",
+          "multiple_homes": "Enable this to choose a Tibber home. Otherwise the first home is used.",
+          "use_tibber_provider_final_price": "Use Tibber’s supplied total price for Tibber slots when the EPS formula is not required by a scheduled tariff."
         }
       },
       "provider_tibber_home": {
@@ -60,6 +121,9 @@
         "description": "Choose which Tibber home index EPS should use when the account contains more than one home.",
         "data": {
           "home_index": "Home index"
+        },
+        "data_description": {
+          "home_index": "Index of the Tibber home, starting at 0."
         }
       },
       "provider_smard": {
@@ -67,6 +131,9 @@
         "description": "Configure direct SMARD access for the selected market area.",
         "data": {
           "market_area": "Market area"
+        },
+        "data_description": {
+          "market_area": "Choose the bidding zone relevant to your tariff."
         }
       },
       "provider_energy_charts": {
@@ -74,6 +141,9 @@
         "description": "Configure direct Energy-Charts access for the selected bidding zone. Hourly timelines are derived internally from quarter-hour data where required.",
         "data": {
           "market_area": "Bidding zone"
+        },
+        "data_description": {
+          "market_area": "Choose the bidding zone relevant to your tariff."
         }
       },
       "provider_entsoe": {
@@ -82,6 +152,10 @@
         "data": {
           "market_area": "Bidding zone",
           "token": "Security token"
+        },
+        "data_description": {
+          "market_area": "Choose the bidding zone relevant to your tariff.",
+          "token": "Use the API token from the provider account."
         }
       },
       "timeline_energy_pricing": {
@@ -91,6 +165,11 @@
           "energy_surcharge_percent": "Percentage surcharge (%)",
           "energy_surcharge_absolute": "Absolute surcharge (EUR/kWh)",
           "energy_tax_percent": "Energy tax (%)"
+        },
+        "data_description": {
+          "energy_surcharge_percent": "Percentage added to the market price before tax.",
+          "energy_surcharge_absolute": "Fixed amount added per kWh before tax.",
+          "energy_tax_percent": "Tax applied to the energy price after surcharges."
         }
       },
       "timeline_consumption": {
@@ -98,6 +177,9 @@
         "description": "Choose whether this timeline should create the linked consumption, cost, and average-price sensors.",
         "data": {
           "enable_consumption_tracking": "Enable consumption tracking"
+        },
+        "data_description": {
+          "enable_consumption_tracking": "Calculate consumption and costs from a Home Assistant energy sensor."
         }
       },
       "timeline_consumption_details": {
@@ -111,6 +193,15 @@
           "fixed_fee_values_include_tax": "Fixed fee values already include tax",
           "current_month_fixed_fee_mode": "Current month monthly fixed fee mode",
           "avg_price_include_basic_fee": "Average price includes basic fee"
+        },
+        "data_description": {
+          "consumption_energy_entity": "Select a total-increasing energy sensor that reports Wh or kWh.",
+          "fixed_fee_monthly_amount": "Monthly basic charge in your currency.",
+          "fixed_fee_daily_amount": "Additional fixed charge per day in your currency.",
+          "fixed_fee_tax_percent": "Tax rate used when the basic charges are entered before tax.",
+          "fixed_fee_values_include_tax": "Enable this if the entered basic charges already include tax.",
+          "current_month_fixed_fee_mode": "Count the monthly charge in full or prorate it over elapsed days.",
+          "avg_price_include_basic_fee": "Include the basic charges when calculating the average price paid per kWh."
         }
       },
       "timeline_planner": {
@@ -118,6 +209,9 @@
         "description": "Configure the planner device names that should exist below this timeline.",
         "data": {
           "planner_devices": "Planner devices"
+        },
+        "data_description": {
+          "planner_devices": "Names for the planner devices under this price timeline."
         }
       }
     },
@@ -127,7 +221,16 @@
       "non_numeric_energy_state": "Entity state must be numeric.",
       "unsupported_energy_unit": "Entity must use Wh or kWh.",
       "invalid_energy_state_class": "Entity must use state_class total_increasing.",
-      "invalid": "Value is invalid."
+      "invalid": "Value is invalid.",
+      "required": "Enter a value.",
+      "invalid_auth": "The provider rejected the API token.",
+      "cannot_connect": "Could not retrieve prices from this provider. Try again.",
+      "invalid_tibber_home": "No Tibber home exists at this index.",
+      "no_prices": "The provider returned no usable prices."
+    },
+    "abort": {
+      "no_token_provider": "This entry has no enabled provider with an API token.",
+      "already_configured": "This timeline or profile logger is already configured."
     }
   },
   "options": {
@@ -141,6 +244,14 @@
           "auto_create_programs": "Auto-create unknown programs",
           "allowed_programs": "Allowed program keys",
           "blocked_programs": "Blocked program keys"
+        },
+        "data_description": {
+          "energy_entity": "Select a total-increasing energy sensor that reports Wh or kWh.",
+          "slot_minutes": "Length of each segment in the recorded energy profile.",
+          "max_power_kw": "Reject samples whose calculated power exceeds this limit.",
+          "auto_create_programs": "Allow the logger to learn profiles for new program keys.",
+          "allowed_programs": "Leave empty to allow all programs that are not blocked.",
+          "blocked_programs": "Programs that should never be recorded."
         }
       },
       "provider_count": {
@@ -148,6 +259,9 @@
         "description": "Choose how many providers should be configured for this timeline. The first provider you configure becomes Provider 1 and has the highest priority. Each additional provider acts as the next fallback in the order you configure them.",
         "data": {
           "provider_count": "Number of providers"
+        },
+        "data_description": {
+          "provider_count": "Add higher-priority providers first, followed by fallbacks."
         }
       },
       "provider_type": {
@@ -155,6 +269,9 @@
         "description": "Choose the provider for the next priority in the source chain. Only providers compatible with the selected billing resolution are shown.",
         "data": {
           "provider_type": "Provider"
+        },
+        "data_description": {
+          "provider_type": "Choose a price source for this position in the chain."
         }
       },
       "provider_tibber": {
@@ -164,6 +281,11 @@
           "token": "API token",
           "multiple_homes": "Account has multiple homes",
           "use_tibber_provider_final_price": "Use Tibber final price override"
+        },
+        "data_description": {
+          "token": "Use the API token from the provider account.",
+          "multiple_homes": "Enable this to choose a Tibber home. Otherwise the first home is used.",
+          "use_tibber_provider_final_price": "Use Tibber’s supplied total price for Tibber slots when the EPS formula is not required by a scheduled tariff."
         }
       },
       "provider_tibber_home": {
@@ -171,6 +293,9 @@
         "description": "Choose which Tibber home index EPS should use when the account contains more than one home.",
         "data": {
           "home_index": "Home index"
+        },
+        "data_description": {
+          "home_index": "Index of the Tibber home, starting at 0."
         }
       },
       "provider_smard": {
@@ -178,6 +303,9 @@
         "description": "Configure direct SMARD access for the selected market area.",
         "data": {
           "market_area": "Market area"
+        },
+        "data_description": {
+          "market_area": "Choose the bidding zone relevant to your tariff."
         }
       },
       "provider_energy_charts": {
@@ -185,6 +313,9 @@
         "description": "Configure direct Energy-Charts access for the selected bidding zone. Hourly timelines are derived internally from quarter-hour data where required.",
         "data": {
           "market_area": "Bidding zone"
+        },
+        "data_description": {
+          "market_area": "Choose the bidding zone relevant to your tariff."
         }
       },
       "provider_entsoe": {
@@ -193,6 +324,10 @@
         "data": {
           "market_area": "Bidding zone",
           "token": "Security token"
+        },
+        "data_description": {
+          "market_area": "Choose the bidding zone relevant to your tariff.",
+          "token": "Use the API token from the provider account."
         }
       },
       "timeline_energy_pricing": {
@@ -202,6 +337,11 @@
           "energy_surcharge_percent": "Percentage surcharge (%)",
           "energy_surcharge_absolute": "Absolute surcharge (EUR/kWh)",
           "energy_tax_percent": "Energy tax (%)"
+        },
+        "data_description": {
+          "energy_surcharge_percent": "Percentage added to the market price before tax.",
+          "energy_surcharge_absolute": "Fixed amount added per kWh before tax.",
+          "energy_tax_percent": "Tax applied to the energy price after surcharges."
         }
       },
       "timeline_consumption": {
@@ -209,6 +349,9 @@
         "description": "Choose whether this timeline should create the linked consumption, cost, and average-price sensors.",
         "data": {
           "enable_consumption_tracking": "Enable consumption tracking"
+        },
+        "data_description": {
+          "enable_consumption_tracking": "Calculate consumption and costs from a Home Assistant energy sensor."
         }
       },
       "timeline_consumption_details": {
@@ -222,6 +365,15 @@
           "fixed_fee_values_include_tax": "Fixed fee values already include tax",
           "current_month_fixed_fee_mode": "Current month monthly fixed fee mode",
           "avg_price_include_basic_fee": "Average price includes basic fee"
+        },
+        "data_description": {
+          "consumption_energy_entity": "Select a total-increasing energy sensor that reports Wh or kWh.",
+          "fixed_fee_monthly_amount": "Monthly basic charge in your currency.",
+          "fixed_fee_daily_amount": "Additional fixed charge per day in your currency.",
+          "fixed_fee_tax_percent": "Tax rate used when the basic charges are entered before tax.",
+          "fixed_fee_values_include_tax": "Enable this if the entered basic charges already include tax.",
+          "current_month_fixed_fee_mode": "Count the monthly charge in full or prorate it over elapsed days.",
+          "avg_price_include_basic_fee": "Include the basic charges when calculating the average price paid per kWh."
         }
       },
       "timeline_planner": {
@@ -229,6 +381,9 @@
         "description": "Configure the planner device names that should exist below this timeline.",
         "data": {
           "planner_devices": "Planner devices"
+        },
+        "data_description": {
+          "planner_devices": "Names for the planner devices under this price timeline."
         }
       },
       "timeline_core": {
@@ -238,8 +393,26 @@
           "billing_slot_minutes": "Billing resolution",
           "cache_retention_days": "Cache retention days",
           "round_decimals": "Round prices to decimals"
+        },
+        "data_description": {
+          "billing_slot_minutes": "Choose the interval at which your electricity price changes.",
+          "cache_retention_days": "Number of days of price slots to keep for lookback statistics.",
+          "round_decimals": "Decimal places in displayed prices and consumption totals."
         }
       }
+    },
+    "error": {
+      "invalid_json": "Request payload must be valid JSON object.",
+      "invalid_energy_entity": "Entity was not found.",
+      "non_numeric_energy_state": "Entity state must be numeric.",
+      "unsupported_energy_unit": "Entity must use Wh or kWh.",
+      "invalid_energy_state_class": "Entity must use state_class total_increasing.",
+      "invalid": "Value is invalid.",
+      "required": "Enter a value.",
+      "invalid_auth": "The provider rejected the API token.",
+      "cannot_connect": "Could not retrieve prices from this provider. Try again.",
+      "invalid_tibber_home": "No Tibber home exists at this index.",
+      "no_prices": "The provider returned no usable prices."
     }
   },
   "entity": {
@@ -591,6 +764,26 @@
           "description": "Starting HH:MM used when final_price_lines only contains bare prices."
         }
       }
+    }
+  },
+  "exceptions": {
+    "meter_not_ready": {
+      "message": "The configured energy sensor has no usable reading yet."
+    },
+    "invalid_meter": {
+      "message": "The configured energy sensor must report cumulative energy in Wh or kWh."
+    },
+    "no_sources_configured": {
+      "message": "No price providers are configured."
+    },
+    "provider_invalid_auth": {
+      "message": "The configured price providers rejected the credentials."
+    },
+    "provider_configuration_error": {
+      "message": "Check the configured provider settings."
+    },
+    "provider_not_ready": {
+      "message": "Current prices are not available yet."
     }
   }
 }

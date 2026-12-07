@@ -81,12 +81,14 @@ def build_consumption_metrics(
     current_month_fixed_fee_mode: str,
     avg_price_include_basic_fee: bool,
     consumption_energy_entity: str | None,
+    reference_time: datetime | None = None,
 ) -> dict[str, Any]:
     tz = ZoneInfo(timezone_name)
-    now = datetime.now(tz)
+    now = datetime.now(tz) if reference_time is None else reference_time.astimezone(tz)
     today = now.date()
     yesterday = today - timedelta(days=1)
     month_start = today.replace(day=1)
+    month_end = (month_start + timedelta(days=32)).replace(day=1)
     current_hour_start = now.replace(minute=0, second=0, microsecond=0)
     last_month_year, last_month_month = previous_month(now)
     last_month_key = f"{last_month_year:04d}-{last_month_month:02d}"
@@ -109,7 +111,7 @@ def build_consumption_metrics(
         day_energy[local_day] = day_energy.get(local_day, 0.0) + energy
         day_cost[local_day] = day_cost.get(local_day, 0.0) + cost
 
-        if local_day >= month_start:
+        if month_start <= local_day < month_end:
             month_energy += energy
             month_cost += cost
 
@@ -128,7 +130,7 @@ def build_consumption_metrics(
         day_energy[local_day] = day_energy.get(local_day, 0.0) + energy
         day_cost[local_day] = day_cost.get(local_day, 0.0) + cost
 
-        if local_day >= month_start:
+        if month_start <= local_day < month_end:
             month_energy += energy
             month_cost += cost
 
@@ -262,6 +264,7 @@ def build_consumption_metrics(
 
     return {
         "consumption_energy_entity": consumption_energy_entity,
+        "month_started_at": datetime.combine(month_start, datetime.min.time(), tzinfo=tz),
         "consumption_today_kwh": rounded(today_energy),
         "consumption_yesterday_kwh": rounded(yesterday_energy),
         "consumption_month_kwh": rounded(month_energy),

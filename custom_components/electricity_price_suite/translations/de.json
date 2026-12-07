@@ -1,12 +1,47 @@
 {
   "title": "Electricity Price Suite",
+  "selector": {
+    "entry_type": {
+      "options": {
+        "timeline": "Strompreis-Zeitreihe",
+        "profile_logger": "Verbrauchsprofil-Logger"
+      }
+    },
+    "billing_slot_minutes": {
+      "options": {
+        "15": "15 Minuten",
+        "60": "60 Minuten"
+      }
+    },
+    "current_month_fixed_fee_mode": {
+      "options": {
+        "prorated": "Anteilig",
+        "full": "Voll"
+      }
+    }
+  },
   "config": {
     "step": {
+      "reauth_confirm": {
+        "title": "API-Token ersetzen",
+        "description": "Gib für den ausgewählten Anbieter einen neuen API-Token ein. Die Zeitreihe und ihre Historie bleiben erhalten.",
+        "data": {
+          "provider": "Preisanbieter",
+          "token": "API-Token"
+        },
+        "data_description": {
+          "provider": "Wähle den Anbieter aus, dessen Token ersetzt werden soll.",
+          "token": "Gib einen neuen Token aus deinem Anbieterkonto ein."
+        }
+      },
       "user": {
         "title": "Electricity Price Suite",
         "description": "Wähle aus, welche Art von Suite-Eintrag erstellt werden soll.",
         "data": {
           "entry_type": "Eintragstyp"
+        },
+        "data_description": {
+          "entry_type": "Wähle eine Preis-Timeline oder einen Logger für Verbrauchsprofile von Geräten."
         }
       },
       "profile_logger": {
@@ -20,6 +55,15 @@
           "auto_create_programs": "Unbekannte Programme automatisch anlegen",
           "allowed_programs": "Erlaubte Programmschlüssel",
           "blocked_programs": "Blockierte Programmschlüssel"
+        },
+        "data_description": {
+          "name": "Ein eindeutiger Name für diesen Profil-Logger.",
+          "energy_entity": "Wähle einen Energiezähler mit fortlaufend steigendem Wert in Wh oder kWh.",
+          "slot_minutes": "Dauer eines Abschnitts im aufgezeichneten Verbrauchsprofil.",
+          "max_power_kw": "Messwerte oberhalb dieser berechneten Leistung werden verworfen.",
+          "auto_create_programs": "Erlaubt dem Logger, Profile für neue Programmschlüssel anzulegen.",
+          "allowed_programs": "Leer lassen, um alle nicht blockierten Programme zuzulassen.",
+          "blocked_programs": "Programme, für die keine Profile aufgezeichnet werden sollen."
         }
       },
       "timeline_core": {
@@ -30,6 +74,12 @@
           "billing_slot_minutes": "Abrechnungsauflösung",
           "cache_retention_days": "Cache-Aufbewahrung (Tage)",
           "round_decimals": "Anzahl Nachkommastellen für Preise"
+        },
+        "data_description": {
+          "timeline_name": "Ein eindeutiger Name für den Tarif oder Zweck dieser Timeline.",
+          "billing_slot_minutes": "Wähle das Zeitintervall, in dem sich dein Strompreis ändert.",
+          "cache_retention_days": "Anzahl der Tage, deren Preis-Slots für Rückblickstatistiken gespeichert werden.",
+          "round_decimals": "Nachkommastellen für angezeigte Preise und Verbrauchssummen."
         }
       },
       "provider_count": {
@@ -37,6 +87,9 @@
         "description": "Wähle, wie viele Provider für diese Timeline konfiguriert werden sollen. Der zuerst konfigurierte Provider wird zu Provider 1 und hat die höchste Priorität. Jeder weitere Provider dient in genau dieser Reihenfolge als nächster Fallback.",
         "data": {
           "provider_count": "Anzahl Provider"
+        },
+        "data_description": {
+          "provider_count": "Konfiguriere zuerst die bevorzugten Anbieter und danach die Ersatzquellen."
         }
       },
       "provider_type": {
@@ -44,6 +97,9 @@
         "description": "Wähle den Provider für die nächste Priorität in der Quellkette. Es werden nur Provider angezeigt, die zur gewählten Abrechnungsauflösung passen.",
         "data": {
           "provider_type": "Provider"
+        },
+        "data_description": {
+          "provider_type": "Wähle die Preisquelle für diese Position in der Reihenfolge."
         }
       },
       "provider_tibber": {
@@ -53,6 +109,11 @@
           "token": "API-Token",
           "multiple_homes": "Konto hat mehrere Homes",
           "use_tibber_provider_final_price": "Tibber-Endpreis statt EPS-Formel verwenden"
+        },
+        "data_description": {
+          "token": "Gib den API-Token aus deinem Anbieterkonto ein.",
+          "multiple_homes": "Aktiviere dies, um ein Tibber-Zuhause auszuwählen. Sonst wird das erste verwendet.",
+          "use_tibber_provider_final_price": "Verwendet für Tibber-Slots den Endpreis von Tibber, sofern kein geplanter Tarif die EPS-Formel vorgibt."
         }
       },
       "provider_tibber_home": {
@@ -60,6 +121,9 @@
         "description": "Wähle den Tibber-Home-Index, den EPS verwenden soll, wenn das Konto mehr als ein Home enthält.",
         "data": {
           "home_index": "Home-Index"
+        },
+        "data_description": {
+          "home_index": "Position des Tibber-Zuhauses in der Liste, beginnend bei 0."
         }
       },
       "provider_smard": {
@@ -67,6 +131,9 @@
         "description": "Direkten SMARD-Zugriff für das ausgewählte Marktgebiet konfigurieren.",
         "data": {
           "market_area": "Marktgebiet"
+        },
+        "data_description": {
+          "market_area": "Wähle die Gebotszone für deinen Tarif."
         }
       },
       "provider_energy_charts": {
@@ -74,6 +141,9 @@
         "description": "Direkten Energy-Charts-Zugriff für die ausgewählte Gebotszone konfigurieren. Stündliche Timelines werden bei Bedarf intern aus Viertelstundenwerten gebildet.",
         "data": {
           "market_area": "Gebotszone"
+        },
+        "data_description": {
+          "market_area": "Wähle die Gebotszone für deinen Tarif."
         }
       },
       "provider_entsoe": {
@@ -82,6 +152,10 @@
         "data": {
           "market_area": "Gebotszone",
           "token": "Security-Token"
+        },
+        "data_description": {
+          "market_area": "Wähle die Gebotszone für deinen Tarif.",
+          "token": "Gib den API-Token aus deinem Anbieterkonto ein."
         }
       },
       "timeline_energy_pricing": {
@@ -91,6 +165,11 @@
           "energy_surcharge_percent": "Prozentualer Aufschlag (%)",
           "energy_surcharge_absolute": "Absoluter Aufschlag (EUR/kWh)",
           "energy_tax_percent": "Energiesteuer / MwSt (%)"
+        },
+        "data_description": {
+          "energy_surcharge_percent": "Prozentualer Aufschlag auf den Marktpreis vor Steuern.",
+          "energy_surcharge_absolute": "Fester Aufschlag pro kWh vor Steuern.",
+          "energy_tax_percent": "Steuersatz auf den Energiepreis einschließlich Aufschlägen."
         }
       },
       "timeline_consumption": {
@@ -98,6 +177,9 @@
         "description": "Wähle, ob diese Timeline die verknüpften Verbrauchs-, Kosten- und Durchschnittspreis-Sensoren anlegen soll.",
         "data": {
           "enable_consumption_tracking": "Verbrauchstracking aktivieren"
+        },
+        "data_description": {
+          "enable_consumption_tracking": "Berechnet Verbrauch und Kosten aus einem Energiezähler in Home Assistant."
         }
       },
       "timeline_consumption_details": {
@@ -111,6 +193,15 @@
           "fixed_fee_values_include_tax": "Fixkostenwerte enthalten bereits Steuer",
           "current_month_fixed_fee_mode": "Monatsfixkosten-Modus für aktuellen Monat",
           "avg_price_include_basic_fee": "Durchschnittspreis inkl. Grundgebühr"
+        },
+        "data_description": {
+          "consumption_energy_entity": "Wähle einen Energiezähler mit fortlaufend steigendem Wert in Wh oder kWh.",
+          "fixed_fee_monthly_amount": "Monatliche Grundgebühr in deiner Währung.",
+          "fixed_fee_daily_amount": "Zusätzliche feste Gebühr pro Tag in deiner Währung.",
+          "fixed_fee_tax_percent": "Steuersatz, wenn die Grundgebühren netto eingegeben werden.",
+          "fixed_fee_values_include_tax": "Aktiviere dies, wenn die eingegebenen Grundgebühren bereits Steuern enthalten.",
+          "current_month_fixed_fee_mode": "Berücksichtige die Monatsgrundgebühr vollständig oder anteilig für die vergangenen Tage.",
+          "avg_price_include_basic_fee": "Rechnet die Grundgebühren in den bezahlten Durchschnittspreis pro kWh ein."
         }
       },
       "timeline_planner": {
@@ -118,6 +209,9 @@
         "description": "Konfiguriere die Planer-Gerätenamen, die unterhalb dieser Timeline existieren sollen.",
         "data": {
           "planner_devices": "Planer-Geräte"
+        },
+        "data_description": {
+          "planner_devices": "Namen der Planer-Geräte unter dieser Preis-Timeline."
         }
       }
     },
@@ -127,7 +221,16 @@
       "non_numeric_energy_state": "Der Entitätszustand muss numerisch sein.",
       "unsupported_energy_unit": "Die Entität muss Wh oder kWh verwenden.",
       "invalid_energy_state_class": "Die Entität muss state_class total_increasing verwenden.",
-      "invalid": "Wert ist ungültig."
+      "invalid": "Wert ist ungültig.",
+      "required": "Gib einen Wert ein.",
+      "invalid_auth": "Der Anbieter hat den API-Token abgelehnt.",
+      "cannot_connect": "Die Preise konnten nicht abgerufen werden. Versuche es erneut.",
+      "invalid_tibber_home": "An dieser Position ist kein Tibber-Zuhause vorhanden.",
+      "no_prices": "Der Anbieter hat keine verwendbaren Preise geliefert."
+    },
+    "abort": {
+      "no_token_provider": "Für diesen Eintrag ist kein Anbieter mit API-Token aktiviert.",
+      "already_configured": "Diese Timeline oder dieser Profil-Logger ist bereits eingerichtet."
     }
   },
   "options": {
@@ -141,6 +244,14 @@
           "auto_create_programs": "Unbekannte Programme automatisch anlegen",
           "allowed_programs": "Erlaubte Programmschlüssel",
           "blocked_programs": "Blockierte Programmschlüssel"
+        },
+        "data_description": {
+          "energy_entity": "Wähle einen Energiezähler mit fortlaufend steigendem Wert in Wh oder kWh.",
+          "slot_minutes": "Dauer eines Abschnitts im aufgezeichneten Verbrauchsprofil.",
+          "max_power_kw": "Messwerte oberhalb dieser berechneten Leistung werden verworfen.",
+          "auto_create_programs": "Erlaubt dem Logger, Profile für neue Programmschlüssel anzulegen.",
+          "allowed_programs": "Leer lassen, um alle nicht blockierten Programme zuzulassen.",
+          "blocked_programs": "Programme, für die keine Profile aufgezeichnet werden sollen."
         }
       },
       "provider_count": {
@@ -148,6 +259,9 @@
         "description": "Wähle, wie viele Provider für diese Timeline konfiguriert werden sollen. Der zuerst konfigurierte Provider wird zu Provider 1 und hat die höchste Priorität. Jeder weitere Provider dient in genau dieser Reihenfolge als nächster Fallback.",
         "data": {
           "provider_count": "Anzahl Provider"
+        },
+        "data_description": {
+          "provider_count": "Konfiguriere zuerst die bevorzugten Anbieter und danach die Ersatzquellen."
         }
       },
       "provider_type": {
@@ -155,6 +269,9 @@
         "description": "Wähle den Provider für die nächste Priorität in der Quellkette. Es werden nur Provider angezeigt, die zur gewählten Abrechnungsauflösung passen.",
         "data": {
           "provider_type": "Provider"
+        },
+        "data_description": {
+          "provider_type": "Wähle die Preisquelle für diese Position in der Reihenfolge."
         }
       },
       "provider_tibber": {
@@ -164,6 +281,11 @@
           "token": "API-Token",
           "multiple_homes": "Konto hat mehrere Homes",
           "use_tibber_provider_final_price": "Tibber-Endpreis statt EPS-Formel verwenden"
+        },
+        "data_description": {
+          "token": "Gib den API-Token aus deinem Anbieterkonto ein.",
+          "multiple_homes": "Aktiviere dies, um ein Tibber-Zuhause auszuwählen. Sonst wird das erste verwendet.",
+          "use_tibber_provider_final_price": "Verwendet für Tibber-Slots den Endpreis von Tibber, sofern kein geplanter Tarif die EPS-Formel vorgibt."
         }
       },
       "provider_tibber_home": {
@@ -171,6 +293,9 @@
         "description": "Wähle den Tibber-Home-Index, den EPS verwenden soll, wenn das Konto mehr als ein Home enthält.",
         "data": {
           "home_index": "Home-Index"
+        },
+        "data_description": {
+          "home_index": "Position des Tibber-Zuhauses in der Liste, beginnend bei 0."
         }
       },
       "provider_smard": {
@@ -178,6 +303,9 @@
         "description": "Direkten SMARD-Zugriff für das ausgewählte Marktgebiet konfigurieren.",
         "data": {
           "market_area": "Marktgebiet"
+        },
+        "data_description": {
+          "market_area": "Wähle die Gebotszone für deinen Tarif."
         }
       },
       "provider_energy_charts": {
@@ -185,6 +313,9 @@
         "description": "Direkten Energy-Charts-Zugriff für die ausgewählte Gebotszone konfigurieren. Stündliche Timelines werden bei Bedarf intern aus Viertelstundenwerten gebildet.",
         "data": {
           "market_area": "Gebotszone"
+        },
+        "data_description": {
+          "market_area": "Wähle die Gebotszone für deinen Tarif."
         }
       },
       "provider_entsoe": {
@@ -193,6 +324,10 @@
         "data": {
           "market_area": "Gebotszone",
           "token": "Security-Token"
+        },
+        "data_description": {
+          "market_area": "Wähle die Gebotszone für deinen Tarif.",
+          "token": "Gib den API-Token aus deinem Anbieterkonto ein."
         }
       },
       "timeline_energy_pricing": {
@@ -202,6 +337,11 @@
           "energy_surcharge_percent": "Prozentualer Aufschlag (%)",
           "energy_surcharge_absolute": "Absoluter Aufschlag (EUR/kWh)",
           "energy_tax_percent": "Energiesteuer / MwSt (%)"
+        },
+        "data_description": {
+          "energy_surcharge_percent": "Prozentualer Aufschlag auf den Marktpreis vor Steuern.",
+          "energy_surcharge_absolute": "Fester Aufschlag pro kWh vor Steuern.",
+          "energy_tax_percent": "Steuersatz auf den Energiepreis einschließlich Aufschlägen."
         }
       },
       "timeline_consumption": {
@@ -209,6 +349,9 @@
         "description": "Wähle, ob diese Timeline die verknüpften Verbrauchs-, Kosten- und Durchschnittspreis-Sensoren anlegen soll.",
         "data": {
           "enable_consumption_tracking": "Verbrauchstracking aktivieren"
+        },
+        "data_description": {
+          "enable_consumption_tracking": "Berechnet Verbrauch und Kosten aus einem Energiezähler in Home Assistant."
         }
       },
       "timeline_consumption_details": {
@@ -222,6 +365,15 @@
           "fixed_fee_values_include_tax": "Fixkostenwerte enthalten bereits Steuer",
           "current_month_fixed_fee_mode": "Monatsfixkosten-Modus für aktuellen Monat",
           "avg_price_include_basic_fee": "Durchschnittspreis inkl. Grundgebühr"
+        },
+        "data_description": {
+          "consumption_energy_entity": "Wähle einen Energiezähler mit fortlaufend steigendem Wert in Wh oder kWh.",
+          "fixed_fee_monthly_amount": "Monatliche Grundgebühr in deiner Währung.",
+          "fixed_fee_daily_amount": "Zusätzliche feste Gebühr pro Tag in deiner Währung.",
+          "fixed_fee_tax_percent": "Steuersatz, wenn die Grundgebühren netto eingegeben werden.",
+          "fixed_fee_values_include_tax": "Aktiviere dies, wenn die eingegebenen Grundgebühren bereits Steuern enthalten.",
+          "current_month_fixed_fee_mode": "Berücksichtige die Monatsgrundgebühr vollständig oder anteilig für die vergangenen Tage.",
+          "avg_price_include_basic_fee": "Rechnet die Grundgebühren in den bezahlten Durchschnittspreis pro kWh ein."
         }
       },
       "timeline_planner": {
@@ -229,6 +381,9 @@
         "description": "Konfiguriere die Planer-Gerätenamen, die unterhalb dieser Timeline existieren sollen.",
         "data": {
           "planner_devices": "Planer-Geräte"
+        },
+        "data_description": {
+          "planner_devices": "Namen der Planer-Geräte unter dieser Preis-Timeline."
         }
       },
       "timeline_core": {
@@ -238,8 +393,26 @@
           "billing_slot_minutes": "Abrechnungsauflösung",
           "cache_retention_days": "Cache-Aufbewahrung (Tage)",
           "round_decimals": "Anzahl Nachkommastellen für Preise"
+        },
+        "data_description": {
+          "billing_slot_minutes": "Wähle das Zeitintervall, in dem sich dein Strompreis ändert.",
+          "cache_retention_days": "Anzahl der Tage, deren Preis-Slots für Rückblickstatistiken gespeichert werden.",
+          "round_decimals": "Nachkommastellen für angezeigte Preise und Verbrauchssummen."
         }
       }
+    },
+    "error": {
+      "invalid_json": "Request-Payload muss ein gültiges JSON-Objekt sein.",
+      "invalid_energy_entity": "Entität wurde nicht gefunden.",
+      "non_numeric_energy_state": "Der Entitätszustand muss numerisch sein.",
+      "unsupported_energy_unit": "Die Entität muss Wh oder kWh verwenden.",
+      "invalid_energy_state_class": "Die Entität muss state_class total_increasing verwenden.",
+      "invalid": "Wert ist ungültig.",
+      "required": "Gib einen Wert ein.",
+      "invalid_auth": "Der Anbieter hat den API-Token abgelehnt.",
+      "cannot_connect": "Die Preise konnten nicht abgerufen werden. Versuche es erneut.",
+      "invalid_tibber_home": "An dieser Position ist kein Tibber-Zuhause vorhanden.",
+      "no_prices": "Der Anbieter hat keine verwendbaren Preise geliefert."
     }
   },
   "entity": {
@@ -591,6 +764,26 @@
           "description": "Startzeit HH:MM, wenn final_price_lines nur Preiswerte enthält."
         }
       }
+    }
+  },
+  "exceptions": {
+    "meter_not_ready": {
+      "message": "Der konfigurierte Energiezähler liefert noch keinen verwendbaren Messwert."
+    },
+    "invalid_meter": {
+      "message": "Der konfigurierte Energiezähler muss fortlaufende Energie in Wh oder kWh melden."
+    },
+    "no_sources_configured": {
+      "message": "Es sind keine Preisquellen konfiguriert."
+    },
+    "provider_invalid_auth": {
+      "message": "Die konfigurierten Preisquellen haben die Zugangsdaten abgelehnt."
+    },
+    "provider_configuration_error": {
+      "message": "Prüfe die Einstellungen der Preisquellen."
+    },
+    "provider_not_ready": {
+      "message": "Aktuelle Strompreise sind noch nicht verfügbar."
     }
   }
 }

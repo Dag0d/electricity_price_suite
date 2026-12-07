@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026.12.2 - 2026-12-07
+
+### Added
+- Enable Home Assistant long-term statistics for the current final and market prices and today's average paid price. Month-to-date consumption and costs (with and without fixed fees) publish an explicit local month reset after the final reading of the previous month. Negative prices can reduce cost totals without starting a new cycle. Existing data is not backfilled.
+- Add reauthentication for Tibber and ENTSO-E. Home Assistant can replace a rejected API token on the existing entry.
+
+### Changed
+- Setup and options validate provider credentials and price responses before saving. Setup can use current prices from the local cache or a working fallback.
+- Adopt Home Assistant's config-entry runtime storage and entity listener lifecycle. Existing entity IDs, the 30-second meter sampling, and regular Recorder update intervals are unchanged.
+- Document the Bronze and Silver quality-scale rules for this custom integration. CI enforces 100% config flow coverage and more than 95% line coverage per integration module.
+- Live sensors report unavailable when their provider or meter cannot supply data. Valid cached prices, closed-period totals and learned profiles remain accessible. Outages and recoveries are logged once each.
+- **Automation compatibility:** Invalid action inputs and failed operations now raise Home Assistant errors instead of returning failure payloads. A valid optimization with no suitable window still returns `no-candidate`. Use `continue_on_error: true` where a failed action should not stop an automation.
+
+### Fixed
+- Current prices no longer extend beyond the end of their billing slot when a later slot is missing.
+- Unloading an entry stops its requests, listeners and timers without a Home Assistant restart.
+- Manual price injection with `is_primary: true` keeps all required fields.
+
 ## 2026.12.1 - 2026-12-07
 
 ### Changed

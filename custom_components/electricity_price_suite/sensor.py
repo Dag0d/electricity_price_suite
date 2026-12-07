@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import DOMAIN, ENTRY_TYPE_PROFILE_LOGGER, ENTRY_TYPE_TIMELINE
+from . import EPSConfigEntry
+from .const import DOMAIN, MONTHLY_TOTAL_METRICS
+from .entity import BaseSuiteEntity, LoggerBaseSensor
 from .logger_runtime import ProfileLoggerRuntime
 from .runtime import TimelineRuntime
 from .time_utils import parse_iso_aware
+
+PARALLEL_UPDATES = 0
+
+_HISTORICAL_CONSUMPTION_METRICS = (
+    "consumption_yesterday_kwh", "cost_yesterday", "cost_yesterday_incl_basic_fee",
+    "avg_paid_price_yesterday", "cost_last_month", "cost_last_month_incl_basic_fee",
+    "avg_paid_price_last_month",
+)
 
 _CURRENCY_ICON_CODES = {
     "aud", "brl", "cad", "chf", "cny", "czk", "dkk", "eur", "gbp", "hkd", "inr", "jpy", "nok", "nzd", "pln", "rub", "sek", "sgd", "try", "usd",
@@ -50,9 +59,9 @@ def _currency_mdi_icon(currency_code: str | None) -> str:
     return f"mdi:currency-{code}" if code in _CURRENCY_ICON_CODES else "mdi:currency-usd"
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    if entry.data.get("entry_type", ENTRY_TYPE_TIMELINE) == ENTRY_TYPE_PROFILE_LOGGER:
+async def async_setup_entry(hass: HomeAssistant, entry: EPSConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+    runtime = entry.runtime_data
+    if isinstance(runtime, ProfileLoggerRuntime):
         await _async_setup_logger_entry(runtime, async_add_entities)
         return
     await _async_setup_timeline_entry(runtime, async_add_entities)
@@ -122,43 +131,10 @@ async def _async_setup_logger_entry(runtime: ProfileLoggerRuntime, async_add_ent
         created_programs.discard(program_key)
         entity = program_entities.pop(program_key, None)
         if entity is not None:
-            runtime.hass.async_create_task(entity.async_remove())
+            runtime.entry.async_create_task(runtime.hass, entity.async_remove(), "Remove EPS program sensor")
 
     runtime.entry.async_on_unload(runtime.add_program_listener(async_handle_new_program))
     runtime.entry.async_on_unload(runtime.add_program_removed_listener(async_handle_removed_program))
-
-
-class BaseSuiteEntity(SensorEntity):
-    _attr_has_entity_name = True
-    _diagnostic_timestamps: frozenset[str] = frozenset()
-
-    def __init__(self, runtime: TimelineRuntime) -> None:
-        self.runtime = runtime
-        self._last_published_state: tuple[Any, dict[str, Any]] | None = None
-
-    @callback
-    def async_write_if_changed(self) -> None:
-        if self.hass is None:
-            return
-        attributes = {
-            key: value
-            for key, value in (self.extra_state_attributes or {}).items()
-            if key not in self._diagnostic_timestamps
-        }
-        if "source_health" in attributes:
-            # The store updates check times in place, even when provider health is stable.
-            attributes["source_health"] = {
-                source: {key: value for key, value in health.items() if key != "updated_at"}
-                for source, health in attributes["source_health"].items()
-            }
-        state = (self.native_value, attributes)
-        if state != self._last_published_state:
-            self.async_write_ha_state()
-            self._last_published_state = state
-
-    @property
-    def device_info(self) -> dict[str, Any]:
-        return self.runtime.build_device_info()
 
 
 class TimelineSensor(BaseSuiteEntity):
@@ -177,6 +153,10 @@ class TimelineSensor(BaseSuiteEntity):
     @property
     def native_value(self):
         return self.runtime.latest_stats.state
+
+    @property
+    def available(self) -> bool:
+        return self.runtime.price_data_available
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -227,11 +207,12 @@ class PlanSensor(BaseSuiteEntity, RestoreEntity):
 
     def async_update_from_payload(self, payload: dict[str, Any]) -> None:
         self._payload = payload
-        self.async_write_ha_state()
+        self.async_write_if_changed()
 
 
 class CurrentPriceSensor(BaseSuiteEntity):
     _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "current_price"
 
     def __init__(self, runtime: TimelineRuntime) -> None:
@@ -249,12 +230,17 @@ class CurrentPriceSensor(BaseSuiteEntity):
         return self.runtime.latest_stats.current_price
 
     @property
+    def available(self) -> bool:
+        return self.runtime.price_data_available
+
+    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {"start_time": self.runtime.latest_stats.current_price_start_time, "currency": self.runtime.currency}
 
 
 class CurrentMarketPriceSensor(BaseSuiteEntity):
     _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "current_market_price"
 
     def __init__(self, runtime: TimelineRuntime) -> None:
@@ -270,6 +256,10 @@ class CurrentMarketPriceSensor(BaseSuiteEntity):
     @property
     def native_value(self):
         return self.runtime.latest_stats.current_market_price
+
+    @property
+    def available(self) -> bool:
+        return self.runtime.price_data_available
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -289,6 +279,10 @@ class TimelineConsumptionSensor(BaseSuiteEntity):
         self._attr_translation_key = translation_key
         self._attr_unique_id = f"{runtime.entry.entry_id}_{metric_key}"
         self.entity_id = runtime.consumption_entity_id(metric_key)
+        if metric_key in MONTHLY_TOTAL_METRICS:
+            self._attr_state_class = SensorStateClass.TOTAL
+        elif metric_key == "avg_paid_price_today":
+            self._attr_state_class = SensorStateClass.MEASUREMENT
         if kind == "energy":
             self._attr_device_class = SensorDeviceClass.ENERGY
             self._attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
@@ -308,6 +302,21 @@ class TimelineConsumptionSensor(BaseSuiteEntity):
     @property
     def native_value(self):
         return self.runtime.latest_consumption_metrics.get(self.metric_key)
+
+    @property
+    def last_reset(self) -> datetime | None:
+        if self.metric_key in MONTHLY_TOTAL_METRICS:
+            # Use the month of the published value, not the current wall-clock month.
+            return self.runtime.latest_consumption_metrics.get("month_started_at")
+        return None
+
+    @property
+    def available(self) -> bool:
+        if self.metric_key in _HISTORICAL_CONSUMPTION_METRICS:
+            return True
+        if self.metric_key.startswith(("cost_", "avg_paid_price_")) and not self.runtime.price_data_available:
+            return False
+        return self.runtime.meter_available
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -380,36 +389,6 @@ class TimelineStatusSensor(BaseSuiteEntity):
         }
 
 
-class LoggerBaseSensor(SensorEntity):
-    _attr_has_entity_name = True
-
-    def __init__(self, runtime: ProfileLoggerRuntime) -> None:
-        self.runtime = runtime
-        self._remove_listener = None
-
-    async def async_added_to_hass(self) -> None:
-        self._remove_listener = self.runtime.add_state_listener(self._handle_runtime_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        if self._remove_listener is not None:
-            self._remove_listener()
-            self._remove_listener = None
-
-    @callback
-    def _handle_runtime_update(self) -> None:
-        self.async_write_ha_state()
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.runtime.entry.entry_id)},
-            name=self.runtime.name,
-            manufacturer="Electricity Price Suite",
-            model="Consumption Profile Logger",
-            entry_type=DeviceEntryType.SERVICE,
-        )
-
-
 class LoggerMetaSensor(LoggerBaseSensor):
     _attr_should_poll = False
     _attr_icon = "mdi:chart-timeline-variant-shimmer"
@@ -423,6 +402,10 @@ class LoggerMetaSensor(LoggerBaseSensor):
     @property
     def native_value(self) -> str:
         return self.runtime.state
+
+    @property
+    def available(self) -> bool:
+        return self.runtime.meter_available
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

@@ -9,11 +9,24 @@ import xml.etree.ElementTree as ET
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from aiohttp import ClientResponseError
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .models import SlotRecord, SourceAttempt, utc_now_iso
 from .time_utils import format_iso, parse_iso_aware
+
+
+class ProviderConfigError(ValueError):
+    """The provider configuration needs to be corrected."""
+
+
+class ProviderAuthError(ProviderConfigError):
+    """The provider rejected the credentials."""
+
+
+class ProviderNoPricesError(ValueError):
+    """The provider responded without usable price slots."""
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,6 +127,7 @@ PROVIDER_LABELS = {
     "energy_charts": "Energy-Charts",
     "entsoe": "ENTSO-E",
 }
+TOKEN_PROVIDERS = frozenset({"tibber", "entsoe"})
 
 
 class _EntsoeAgreementType(enum.Enum):
@@ -160,7 +174,7 @@ def _normalize_market_area(
 ) -> str:
     raw = str(market_area or "").strip()
     if not raw:
-        raise ValueError("missing_market_area")
+        raise ProviderConfigError("missing_market_area")
     if raw in supported:
         return raw
     if aliases and raw in aliases and aliases[raw] in supported:
@@ -172,7 +186,7 @@ def _normalize_market_area(
     if aliases and upper in aliases and aliases[upper] in supported:
         return aliases[upper]
 
-    raise ValueError(f"unsupported_market_area:{raw}")
+    raise ProviderConfigError("unsupported_market_area")
 
 
 def _requested_duration_minutes(source: dict) -> int:
@@ -338,12 +352,12 @@ def normalize_slots(raw_slots: Any, source: dict) -> list[SlotRecord]:
 async def _fetch_tibber_direct(hass: HomeAssistant, source: dict) -> list[dict[str, Any]]:
     token = str(source.get("token") or "").strip()
     if not token:
-        raise ValueError("missing_token")
+        raise ProviderAuthError
 
     home_index = int(source.get("home_index", 0))
     requested_duration = _requested_duration_minutes(source)
     if requested_duration not in PROVIDER_NATIVE_DURATIONS["tibber"]:
-        raise ValueError(f"unsupported_duration:{requested_duration}")
+        raise ProviderConfigError("unsupported_duration")
     resolution = "QUARTER_HOURLY" if requested_duration == 15 else "HOURLY"
     query = """
     query PriceData {
@@ -372,14 +386,20 @@ async def _fetch_tibber_direct(hass: HomeAssistant, source: dict) -> list[dict[s
 
     errors = payload.get("errors") or []
     if errors:
-        message = "; ".join(str(item.get("message") or item) for item in errors)
-        raise ValueError(f"tibber_api_error:{message}")
+        for error in errors:
+            code = (error.get("extensions") or {}).get("code", "")
+            message = str(error.get("message", "")).casefold()
+            if code in {"UNAUTHENTICATED", "FORBIDDEN", "UNAUTHORIZED"} or any(
+                marker in message for marker in ("invalid token", "invalid access token", "not authorized", "unauthenticated", "access token expired")
+            ):
+                raise ProviderAuthError
+        raise ValueError("tibber_api_error")
 
     homes = (((payload or {}).get("data") or {}).get("viewer") or {}).get("homes") or []
     if not homes:
-        raise ValueError("no_tibber_homes")
+        raise ProviderConfigError("no_tibber_homes")
     if home_index < 0 or home_index >= len(homes):
-        home_index = 0
+        raise ProviderConfigError("invalid_tibber_home")
     price_info = ((((homes[home_index] or {}).get("currentSubscription") or {}).get("priceInfo")) or {})
     rows = [
         {
@@ -401,7 +421,7 @@ async def _fetch_smard(hass: HomeAssistant, source: dict) -> list[dict[str, Any]
     )
     duration_minutes = _requested_duration_minutes(source)
     if duration_minutes not in PROVIDER_NATIVE_DURATIONS["smard"]:
-        raise ValueError(f"unsupported_duration:{duration_minutes}")
+        raise ProviderConfigError("unsupported_duration")
     resolution = "hour" if duration_minutes == 60 else "quarterhour"
     market_filter = _SMARD_MARKET_AREA_MAP[market_area]
     session = async_get_clientsession(hass)
@@ -439,7 +459,7 @@ async def _fetch_energy_charts(hass: HomeAssistant, source: dict) -> list[dict[s
     )
     requested_duration = _requested_duration_minutes(source)
     if not provider_supports_billing("energy_charts", requested_duration):
-        raise ValueError(f"unsupported_duration:{requested_duration}")
+        raise ProviderConfigError("unsupported_duration")
     tz = ZoneInfo(hass.config.time_zone)
     local_today = datetime.now(tz).date()
     session = async_get_clientsession(hass)
@@ -475,7 +495,7 @@ async def _fetch_energy_charts(hass: HomeAssistant, source: dict) -> list[dict[s
 async def _fetch_entsoe(hass: HomeAssistant, source: dict) -> list[dict[str, Any]]:
     token = str(source.get("token") or "").strip()
     if not token:
-        raise ValueError("missing_token")
+        raise ProviderAuthError
     market_area = _normalize_market_area(
         source.get("market_area"),
         supported=_ENTSOE_MARKET_AREA_MAP,
@@ -483,7 +503,7 @@ async def _fetch_entsoe(hass: HomeAssistant, source: dict) -> list[dict[str, Any
     )
     requested_duration = _requested_duration_minutes(source)
     if not provider_supports_billing("entsoe", requested_duration):
-        raise ValueError(f"unsupported_duration:{requested_duration}")
+        raise ProviderConfigError("unsupported_duration")
     area_code = _ENTSOE_MARKET_AREA_MAP[market_area]
     tz = ZoneInfo(hass.config.time_zone)
     local_start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -506,9 +526,12 @@ async def _fetch_entsoe(hass: HomeAssistant, source: dict) -> list[dict[str, Any
         xml_text = await resp.text()
 
     root = ET.fromstring(xml_text)
-    reason_text = root.findtext(".//Reason/text")
+    reason_text = root.findtext(".//{*}Reason/{*}text")
     if reason_text:
-        raise ValueError(f"entsoe_api_error:{reason_text}")
+        message = reason_text.casefold()
+        if any(marker in message for marker in ("security token", "not authorized", "unauthorized")):
+            raise ProviderAuthError
+        raise ValueError("entsoe_api_error")
 
     rows: list[dict[str, Any]] = []
     quarter_rows: list[dict[str, Any]] = []
@@ -568,7 +591,7 @@ async def _fetch_entsoe(hass: HomeAssistant, source: dict) -> list[dict[str, Any
         rows = _aggregate_15_to_60_rows(quarter_rows)
 
     if not rows:
-        raise ValueError("no_entsoe_rows")
+        raise ProviderNoPricesError
 
     deduped: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -600,6 +623,16 @@ async def fetch_from_source(
         if not slots:
             return [], SourceAttempt(source_id, source_type, False, 0, "no_slots")
         return slots, SourceAttempt(source_id, source_type, True, len(slots), None)
-    except Exception as err:  # pragma: no cover - defensive
-        _LOGGER.debug("source fetch failed for %s: %s", source_id, err, exc_info=True)
-        return [], SourceAttempt(source_id, source_type, False, 0, str(err))
+    except ProviderAuthError:
+        reason = "invalid_auth"
+    except ProviderNoPricesError:
+        reason = "no_slots"
+    except ProviderConfigError as err:
+        reason = str(err)
+    except ClientResponseError as err:
+        # aiohttp's exception text can include a URL containing an ENTSO-E token.
+        reason = "invalid_auth" if err.status in {401, 403} and source_type in {"tibber", "entsoe"} else f"http_{err.status}"
+    except Exception as err:
+        _LOGGER.debug("Provider %s fetch failed (%s)", source_type, type(err).__name__)
+        reason = "cannot_connect"
+    return [], SourceAttempt(source_id, source_type, False, 0, reason)

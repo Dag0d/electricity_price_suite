@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from homeassistant.const import UnitOfEnergy
@@ -29,8 +30,10 @@ def validate_energy_entity(hass, entity_id: str) -> str | None:
     if state is None:
         return "invalid_energy_entity"
     try:
-        float(state.state)
+        value = float(state.state)
     except (TypeError, ValueError):
+        return "non_numeric_energy_state"
+    if not math.isfinite(value):
         return "non_numeric_energy_state"
     unit = state.attributes.get("unit_of_measurement")
     if unit not in {UnitOfEnergy.KILO_WATT_HOUR, UnitOfEnergy.WATT_HOUR}:

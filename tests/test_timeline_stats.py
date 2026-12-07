@@ -40,6 +40,27 @@ def test_expected_slots_for_day_handles_dst_boundaries():
     assert expected_slots_for_day(datetime(2026, 4, 30).date(), tz, 15) == 96
 
 
+def test_timeline_status_distinguishes_tomorrow_only_and_fallback_coverage():
+    compute = timeline_stats_module.compute_timeline_status
+    assert compute(today_complete=False, tomorrow_complete=True, has_primary_tomorrow=False,
+                   has_preview_tomorrow=False) == "tomorrow_only"
+    assert compute(today_complete=True, tomorrow_complete=True, has_primary_tomorrow=False,
+                   has_preview_tomorrow=False) == "tomorrow_not_from_provider_1"
+
+
+def test_weighted_statistics_ignore_unusable_weights_and_prices():
+    tz = ZoneInfo("UTC")
+    invalid = {"start_time": "invalid", "price_per_kwh": "invalid"}
+    other = {"start_time": "2026-06-02T10:00:00+00:00", "price_per_kwh": 0.1}
+    assert timeline_stats_module.detect_billing_slot_minutes([invalid, other], "UTC", 15) == 15
+    assert timeline_stats_module.weighted_avg([(0.1, 0), (0.2, -1)]) is None
+    assert timeline_stats_module.weighted_q([(0.1, 0), (0.2, -1)], 0.2) is None
+    now = datetime.fromisoformat(other["start_time"])
+    assert timeline_stats_module.current_price_for_now(
+        [{**other, "price_per_kwh": None}], now, tz, 15,
+    ) == (None, None)
+
+
 def test_primary_tomorrow_requires_complete_slot_set():
     tz = ZoneInfo("Europe/Berlin")
     today = datetime.now(tz).date()
@@ -54,6 +75,29 @@ def test_primary_tomorrow_requires_complete_slot_set():
 
     assert missing_today_tomorrow_primary(rows, "Europe/Berlin", 15) == (False, True)
     assert has_primary_tomorrow_rows(rows, "Europe/Berlin", 15) is False
+
+
+def test_current_price_does_not_extend_over_missing_slot():
+    tz = ZoneInfo("Europe/Berlin")
+    start = datetime(2026, 6, 1, 12, 0, tzinfo=tz)
+    rows = [
+        {"start_time": start.isoformat(), "price_per_kwh": -0.02},
+        {"start_time": (start + timedelta(hours=2)).isoformat(), "price_per_kwh": 0.1},
+    ]
+    assert timeline_stats_module.current_price_for_now(rows, start, tz, 15) == (-0.02, start.isoformat())
+    assert timeline_stats_module.current_price_for_now(rows, start + timedelta(minutes=15), tz, 15) == (None, None)
+
+
+def test_current_price_distinguishes_both_hours_when_clocks_go_back():
+    tz = ZoneInfo("Europe/Berlin")
+    first = datetime(2026, 10, 25, 2, tzinfo=tz, fold=0)
+    second = first.replace(fold=1)
+    rows = [
+        {"start_time": first.isoformat(), "price_per_kwh": 0.1},
+        {"start_time": second.isoformat(), "price_per_kwh": 0.2},
+    ]
+    assert timeline_stats_module.current_price_for_now(rows, first, tz, 60) == (0.1, first.isoformat())
+    assert timeline_stats_module.current_price_for_now(rows, second, tz, 60) == (0.2, second.isoformat())
 
 
 def test_timeline_updated_at_tracks_prices_and_coverage(monkeypatch):

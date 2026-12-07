@@ -1,6 +1,66 @@
 from __future__ import annotations
 
+import pytest
+
 from custom_components.electricity_price_suite.optimizer import optimize_runtime
+
+
+@pytest.mark.parametrize(("overrides", "reason"), [
+    ({"deadline_minutes": -10}, "invalid_deadline_minutes"),
+    ({"latest_finish": "broken"}, "invalid_latest_finish"),
+    ({"energy_profile": ["broken"]}, "invalid_energy_profile"),
+    ({"duration_minutes": None}, "no_duration_or_profile"),
+    ({"slots": [{"start_time": "invalid", "price_per_kwh": 0.1}]}, "no_valid_slots_after_parse"),
+])
+def test_optimizer_distinguishes_invalid_inputs(overrides, reason):
+    kwargs = {
+        "slots": [{"start_time": "2026-03-06T10:15:00+00:00", "price_per_kwh": 0.1}],
+        "timezone_name": "UTC", "billing_slot_minutes": 15, "duration_minutes": 15,
+        "energy_profile": None, "profile_slot_minutes": None, "max_extra_cost_percent": 0,
+        "prefer_earliest": True, "start_mode": "now", "start_in_minutes": 0,
+        "deadline_mode": "none", "deadline_minutes": None, "latest_start": None,
+        "latest_finish": None, "align_start_to_billing_slot": True,
+        "reference_time": "2026-03-06T10:00:00+00:00",
+    }
+    assert optimize_runtime(**(kwargs | overrides)).reason == reason
+
+
+@pytest.mark.parametrize(("duration", "energy", "expected"), [
+    (None, [0.2, 0.4], [0.2, 0.4]),
+    (22.5, [0.2], [0.2, 0.5]),
+    (15, [0.2, 0.4], [0.2]),
+])
+def test_optimizer_shapes_profiles_and_honors_finish_deadline(duration, energy, expected):
+    result = optimize_runtime(
+        slots=[{"start_time": f"2026-03-06T10:{minute:02d}:00+00:00", "price_per_kwh": 0.1}
+               for minute in (0, 15, 30, 45)],
+        timezone_name="UTC", billing_slot_minutes=15, duration_minutes=duration,
+        energy_profile=energy, profile_slot_minutes=15, max_extra_cost_percent=0,
+        prefer_earliest=True, start_mode="in", start_in_minutes=7, deadline_mode="finish_within",
+        deadline_minutes=60, latest_start=None, latest_finish=None, align_start_to_billing_slot=True,
+        reference_time="2026-03-06T10:00:00+00:00",
+    )
+    assert result.status == "ok"
+    assert result.best_start == "2026-03-06T10:15+00:00"
+    assert result.profile_used == expected
+
+
+@pytest.mark.parametrize(("reference", "reason"), [
+    ("09:59", "incomplete_price_coverage_for_candidates"),
+    ("10:00", "candidates_blocked_by_time_and_price_coverage"),
+])
+def test_optimizer_does_not_schedule_a_run_across_price_gaps(reference, reason):
+    result = optimize_runtime(
+        slots=[{"start_time": f"2026-03-06T10:{minute}:00+00:00", "price_per_kwh": 0.1}
+               for minute in ("00", "45")],
+        timezone_name="UTC", billing_slot_minutes=15, duration_minutes=30, energy_profile=None,
+        profile_slot_minutes=None, max_extra_cost_percent=0, prefer_earliest=True,
+        start_mode="now", start_in_minutes=0, deadline_mode="none", deadline_minutes=None,
+        latest_start=None, latest_finish=None, align_start_to_billing_slot=True,
+        reference_time=f"2026-03-06T{reference}:00+00:00",
+    )
+    assert result.status == "no-candidate"
+    assert result.reason == reason
 
 
 def test_optimizer_allows_fine_grained_profile_start():

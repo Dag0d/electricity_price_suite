@@ -169,20 +169,6 @@ def pending_primary(rows: list[SlotRow], timezone_name: str, slot_minutes: int) 
     return False
 
 
-def next_slot_start_after(rows: list[SlotRow], now: datetime, timezone_name: str) -> datetime | None:
-    """Find the next available slot boundary after now."""
-
-    tz = ZoneInfo(timezone_name)
-    next_slot: datetime | None = None
-    for row in rows:
-        dt = parse_iso_local(row["start_time"], tz)
-        if dt is None or dt <= now:
-            continue
-        if next_slot is None or dt < next_slot:
-            next_slot = dt
-    return next_slot
-
-
 def current_price_coverage_end(rows: list[SlotRow], timezone_name: str, fallback: int) -> datetime | None:
     """Return the end of the latest known price segment."""
 
@@ -236,12 +222,12 @@ def build_timeline_stats(
         timezone_name,
         active_tomorrow_slot_minutes,
     )
-    current_price, current_price_start = current_price_for_now(all_rows, now, tz, today_slot_minutes)
+    current_price, current_price_start = current_price_for_now(today_rows, now, tz, fallback_slot_minutes)
     current_market_price, current_market_price_start = current_price_for_now(
-        all_rows,
+        today_rows,
         now,
         tz,
-        today_slot_minutes,
+        fallback_slot_minutes,
         price_key="market_price_per_kwh",
     )
 
@@ -453,14 +439,14 @@ def current_price_for_now(
     for row in rows:
         dt = parse_iso_local(row["start_time"], tz)
         if dt is not None:
-            parsed_rows.append((dt, row))
+            parsed_rows.append((dt.astimezone(timezone.utc), row))
     parsed_rows.sort(key=lambda item: item[0])
     if not parsed_rows:
         return None, None
 
-    for idx, (dt, row) in enumerate(parsed_rows):
-        next_dt = parsed_rows[idx + 1][0] if idx + 1 < len(parsed_rows) else dt + timedelta(minutes=fallback_slot_minutes)
-        if dt <= now < next_dt:
+    now_utc = now.astimezone(timezone.utc)
+    for dt, row in reversed(parsed_rows):
+        if dt <= now_utc < dt + timedelta(minutes=fallback_slot_minutes):
             try:
                 return float(row.get(price_key, row["price_per_kwh"])), row["start_time"]
             except (TypeError, ValueError):

@@ -170,11 +170,20 @@ This split was introduced to reduce duplication in the original monolithic runti
 
 ## Installation
 
+Requires Home Assistant 2026.3 or newer and access to at least one supported price provider for a Price Timeline. Tibber and ENTSO-E require an API token. A Consumption Profile Logger and optional timeline consumption tracking require a `total_increasing` energy sensor in Wh or kWh.
+
 1. Copy this integration into your Home Assistant config:
    - `custom_components/electricity_price_suite`
 2. Restart Home Assistant.
 3. Add integration in UI:
    - **Settings -> Devices & Services -> Add Integration -> Electricity Price Suite**
+4. Choose an entry type and complete the [setup fields](#configuration-flow).
+
+## Removal
+
+1. In **Settings -> Devices & Services**, open the menu of each Price Timeline or Consumption Profile Logger entry you want to remove and select **Delete**.
+2. To uninstall the integration itself, remove it in HACS if installed there, or remove `custom_components/electricity_price_suite` from your Home Assistant configuration directory after deleting all EPS entries. Then restart Home Assistant.
+3. Review any automations or dashboard cards that reference the removed sensors. Existing Recorder history follows Home Assistant's retention settings. EPS leaves its local cache and profile files in `.storage` on entry removal. Back up profiles or consumption data before removing those files manually.
 
 ## Configuration Flow
 
@@ -183,42 +192,52 @@ The config flow starts with an entry-type selection:
 - `Price Timeline`
 - `Consumption Profile Logger`
 
-### Timeline flow
+Open **Configure** on an existing entry to edit the same settings. Only the entry type and name are setup-only. EPS reloads the entry when settings change and preserves its entity identifiers.
 
-1. Timeline core:
-   - Timeline name
-   - Billing resolution (`15` or `60` minutes)
-   - Cache retention days
-   - Price rounding decimals
-2. Provider chain:
-   - Number of providers (`1` to `4`)
-   - Ordered provider selection
-   - Provider-specific settings per step
-3. Consumption and cost tracking:
-   - Optional total-increasing consumption energy entity
-   - Percentage surcharge on market price
-   - Absolute surcharge per kWh
-   - Energy tax / VAT percent
-   - Optional simplified basic-fee settings
-   - Optional flag whether average paid price should include the configured basic fee
-4. Planner devices:
-   - One or more planner device names for this timeline
+### Price Timeline settings
 
-Provider chain notes:
+| Setting | What to enter |
+| --- | --- |
+| Timeline name | A distinct name for this market or tariff, for example `Home`. |
+| Billing slot length | Your tariff's billing interval, 15 or 60 minutes. EPS can aggregate 15-minute prices to hourly prices but cannot expand hourly prices to quarter-hours. |
+| Cache retention days | How long EPS keeps historical price slots. This does not set Recorder retention. |
+| Price rounding decimals | Decimal precision of published price values. |
+| Number of providers | One to four providers in priority order, starting with your preferred source. |
+| Provider | Tibber, SMARD, Energy-Charts or ENTSO-E. Only providers compatible with your billing interval are offered. |
+| Market area | Select the bidding zone that applies to your contract, for example `DE-LU`. Used by SMARD, Energy-Charts and ENTSO-E. |
+| API token | Enter the token from your Tibber or ENTSO-E account when configuring that provider. |
+| Tibber multiple homes and home index | Turn on the option to select the home by its zero-based index. Otherwise EPS uses the first home (index 0). |
+| Tibber final price override | Use Tibber's supplied gross price when Tibber is the primary source and an active scheduled tariff does not require the EPS formula. Disable it if you use Tibber only as a market-price source. |
+| Percentage surcharge | Percentage added to the market price before the absolute surcharge and VAT. |
+| Absolute surcharge | Fixed amount per kWh added before VAT. Use EUR/kWh, e.g. `0.16583`, not cents. |
+| Energy VAT | Tax rate applied to the resulting energy price, e.g. `19` for 19%. |
+| Consumption tracking | Enable to calculate consumption, cost and rolling power metrics. |
+| Consumption energy entity | Cumulative `total_increasing` energy sensor in Wh or kWh. |
+| Monthly and daily fixed fees | Enter recurring amounts in EUR per month or per day. Use zero for fees you do not pay. |
+| Fixed-fee VAT and fees include tax | Tax rate for fixed fees. Turn on the checkbox if the entered fee amounts already include VAT. |
+| Current-month fixed-fee mode | Count the full monthly charge immediately or prorate it over elapsed days. |
+| Average paid price includes fixed fees | Include fixed fees in the average paid price calculation. |
+| Planner devices | Optional names for planner groups, for example `Laundry`. Optimizations target one of these groups. |
 
-- The integration is EUR-native for now.
-- `15 -> 60` aggregation is allowed for providers that only expose 15-minute slots.
-- `60 -> 15` expansion is never performed.
-- Tibber defaults to the first home and only asks for `home_index` when multiple homes are enabled.
+### Consumption Profile Logger settings
 
-### Profile logger flow
+| Setting | What to enter |
+| --- | --- |
+| Logger name | A distinct name for the appliance or logger, for example `Washing machine`. |
+| Energy entity | Cumulative appliance energy sensor in Wh or kWh with state class `total_increasing`. |
+| Profile slot minutes | Duration of each measured segment of the appliance run. Independent of the tariff's billing interval. |
+| Maximum power | Expected maximum appliance power in kW. Samples above this limit are rejected. |
+| Auto-create programs | Learn new programs on their first run. Disable to restrict logging to existing profiles. |
+| Allowed programs | Optional list of program keys. An empty list allows all programs unless blocked. |
+| Blocked programs | Optional keys to never record. A blocked key is excluded even if also allowed. |
 
-1. Logger name
-2. Total-increasing energy entity
-3. Slot minutes
-4. Maximum allowed power delta
-5. Auto-create programs on unknown runs
-6. Optional allowed/block lists for program keys
+### Connection and availability
+
+If Tibber or ENTSO-E rejects a configured token, follow the reauthentication prompt under **Settings → Devices & Services**. The replacement token is tested before it is saved. If another provider fails after reload, repeat for that provider.
+
+EPS uses valid cached prices or a working fallback even when a provider fails. Live price sensors become unavailable when prices cannot be read and there is no currently valid slot. The status sensor stays readable to show the timeline state. A reachable provider with no published value yields an unknown price rather than an unavailable sensor.
+
+If a meter becomes unavailable, live consumption and the logger's run sensor report it. Closed-period totals and learned profiles remain accessible. EPS logs each outage and recovery once.
 
 ## Entities
 
@@ -274,6 +293,12 @@ For month-level `incl_basic_fee` sensors, the fee is shown as the current accumu
 
 Average paid price sensors can optionally include the configured basic fee through the timeline option `avg_price_include_basic_fee`.
 
+### Long-term statistics
+
+Home Assistant Recorder aggregates the current final price, current market price, and today's average paid price as measurements (hourly minimum, maximum, and time-weighted mean). The mean of today's average paid price is a summary of the running sensor value, not a recalculation weighted by consumption.
+
+Month-to-date consumption and costs (with and without fixed fees) are totals with an explicit reset at local midnight on the first day of each month. Costs can decrease within a month without causing a reset. The statistics use the existing sensor update intervals and Recorder filters. EPS does not backfill statistics from its cache.
+
 ### `sensor.<timeline_slug>_<planner_slug>_<device_slug>`
 
 Per-device planning entity:
@@ -302,9 +327,11 @@ Per-program learned profile sensor with:
 
 All services are in domain `electricity_price_suite`.
 
-- `refresh_timeline`, `inject_slots`, `optimize_device` use a timeline target.
+- `refresh_timeline`, `inject_slots`, `optimize_device`, `cleanup_timeline_storage`, and `schedule_tariff_change` use a timeline target.
 - `manage_plan` uses one or more plan entity targets.
 - `manage_profile_run`, `manage_profile` use a profile logger target.
+
+Invalid inputs, missing targets and failed operations raise Home Assistant action errors. Automations that should continue after such an error can use `continue_on_error: true`. A valid optimization request with no eligible window still returns `no-candidate` and its reason.
 
 ---
 
@@ -323,10 +350,12 @@ Refreshes timeline slots from configured sources and merges them by priority.
 - `overwrite` (optional, default `false`): explicit fresh re-fetch mode.
   - Expected: boolean.
   - Effect: deletes currently stored rows for today and tomorrow before fetching again from the source chain.
+- `source_ids` (optional): restrict the fetch to these configured provider IDs. Use either `source_ids` or `sources`.
+- `force_fetch` (optional, default `false`): contact eligible providers even when cached coverage would normally let EPS skip the fetch.
 
 #### Response (typical)
 
-- `status`: `ok | no_data`
+- `status`: `ok`. If no usable price data can be retrieved, the action raises an error.
 - `timeline_entity`: resolved timeline entity id.
 - `timeline_status`: high-level timeline status (`no_data`, `today_only`, ...).
 - `used_source`: first source that produced usable data in this run.
@@ -369,7 +398,7 @@ Directly injects slots into timeline storage.
 
 #### Response (typical)
 
-- `status`: `ok | no_data`
+- `status`: `ok`. If no supplied slots are usable, the action raises an error.
 - `timeline_entity`: resolved timeline entity id.
 - `rows_received`: number of normalized rows accepted from payload.
 - `merge_debug`: counters (`inserted`, `replaced`, `ignored`).
@@ -456,18 +485,20 @@ When `profile_logger_entity + program_key` is used, optimization tries sources i
 1. learned profile from the selected logger
 2. estimated runtime configured on that logger for the same `program_key`
 
-If neither exists, the optimizer returns `no-candidate` with a specific reason.
+An unknown logger or program raises an action error. A known program without usable samples or an estimate returns `no-candidate` with a specific reason.
 
-#### Common `reason` values
+#### Validation Errors
 
-- `no_valid_slots_after_parse`: no usable price slots were available after parsing.
 - `no_duration_or_profile`: neither duration nor usable energy profile was provided.
 - `invalid_energy_profile`: the supplied profile could not be parsed as numbers.
 - `invalid_duration_minutes`: duration was missing, zero, negative, or not finite.
 - `invalid_deadline_minutes`: deadline offset was negative or not finite.
-- `invalid_latest_start`: `latest_start` was provided but not parseable as ISO datetime.
-- `invalid_latest_finish`: `latest_finish` was provided but not parseable as ISO datetime.
+- `invalid_latest_start` / `invalid_latest_finish`: timestamp was not parseable as ISO datetime.
 - `invalid_max_extra_cost_percent`: extra-cost threshold was negative or not finite.
+
+#### Reasons for No Candidate
+
+- `no_valid_slots_after_parse`: no usable price slots were available after parsing.
 - `window_too_short_for_duration`: the allowed search window is shorter than the runtime.
 - `all_candidates_in_past`: all candidate starts fell at or before the current time.
 - `incomplete_price_coverage_for_candidates`: price data did not fully cover any candidate run.
@@ -560,33 +591,41 @@ data:
 - mode=`get`
   - profile list or one profile payload
 - mode=`reset`
-  - `status`: `ok | not_found`
+  - `ok`: `true`
   - `program_key`
 - mode=`delete`
-  - `status`: `ok | not_found`
+  - `ok`: `true`
   - `program_key`
 - mode=`add_estimated_runtimes`
-  - `status`: `ok`
+  - `ok`: `true`
   - `count`
-  - `estimated_runtimes`
+  - `items`
 - mode=`list_estimated_runtimes`
   - without `program_key`:
     - `ok`: `true`
     - `count`
     - `estimated_runtimes`
   - with `program_key`:
-    - `ok`: `true | false`
+    - `ok`: `true`
     - `program_key`
     - `estimated_runtime_minutes`
-    - `reason`: `estimated_runtime_not_found` when missing
+    - Raises a validation error if the program has no estimate.
 - mode=`delete_estimated_runtime`
-  - `status`: `ok | not_found`
+  - `ok`: `true`
   - `program_key`
 - mode=`clear_estimated_runtimes`
-  - `status`: `ok`
-  - `count`
+  - `ok`: `true`
+  - `cleared`
 
 ---
+
+### `cleanup_timeline_storage`
+
+Preview or clear the selected timeline's EPS storage. Start with `dry_run: true` to see what would change. `preserve_plans` keeps plans and `planner_name` supplies a fallback for older plans. `clear_sources`, `clear_slots`, and `clear_consumption` select which data to clear. Set `preserve_last_snapshot: true` to retain the last meter reading when clearing consumption. This action operates on EPS storage. Recorder history uses Home Assistant's own retention and cleanup controls.
+
+### `schedule_tariff_change`
+
+Schedule a tariff for a future local date using `effective_from` in `YYYY-MM-DD` format. Use `mode: manual` to supply new tariff fields or a new `billing_slot_minutes`. Omitted fields use the active values. Use `derive_absolute_from_final_prices` to calculate the absolute surcharge from `final_price_lines`. Enter one price or `HH:MM PRICE` per line and use `sequence_start` when entering prices without times. `mode: delete` removes a change before it takes effect. A change of billing resolution can provide a next-day preview without exposing those slots to the planner ahead of the switch.
 
 ## Optimizer Model Notes
 
@@ -613,22 +652,20 @@ This integration includes local brand assets:
 
 ## Testing
 
-Run the unit tests together from the repository root in an environment with Home Assistant and pytest installed. For example, with Python 3.14:
+Run the integration tests from the repository root with Python 3.14. Home Assistant is installed as a test dependency, with no running HA instance or provider credentials required:
 
 ```bash
 python3.14 -m venv .venv
 . .venv/bin/activate
-python -m pip install 'homeassistant==2026.12.0' pytest
-python -m pytest -q
+python -m pip install -r requirements-test.txt
+python -m coverage run --source=custom_components/electricity_price_suite -m pytest -q
+python -m coverage report --show-missing --precision=2
+python -m coverage report --include='*/config_flow.py' --fail-under=100
+python -m coverage json -o coverage.json
+python scripts/check_silver_coverage.py coverage.json
 ```
 
-Repository includes unit tests in `tests/` for key logic:
-
-- slot normalization
-- priority merge behavior
-- optimizer candidate behavior and edge cases
-
-These tests are recommended to keep, because they protect core algorithm behavior during refactors.
+CI requires 100% line coverage in `config_flow.py` and more than 95% in each integration module. See the [Home Assistant Quality Scale checklist](QUALITY_SCALE.md) for rule-by-rule evidence.
 
 ## Development Notes
 

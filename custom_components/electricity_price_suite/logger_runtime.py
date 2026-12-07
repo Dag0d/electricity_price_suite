@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
@@ -11,7 +13,7 @@ from typing import Any, Callable
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.event import async_track_point_in_utc_time, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
@@ -57,6 +59,8 @@ from .const import (
 from .logger_utils import display_program_name, normalize_program_key
 from .profile_utils import resample_profile_slots, service_profile_result_from_export
 
+_LOGGER = logging.getLogger(__name__)
+
 
 @dataclass(slots=True)
 class LoggerServiceResult:
@@ -79,6 +83,8 @@ class ProfileLoggerRuntime:
         self._program_listeners: set[Callable[[str], None]] = set()
         self._program_removed_listeners: set[Callable[[str], None]] = set()
         self._unsub_sample: Callable[[], None] | None = None
+        self._meter_available = True
+        self._stopping = False
 
     @property
     def config(self) -> dict[str, Any]:
@@ -166,9 +172,27 @@ class ProfileLoggerRuntime:
                 else:
                     self._schedule_next_sample(due_at)
 
+        self._handle_meter_state()
+        self.entry.async_on_unload(
+            async_track_state_change_event(self.hass, self.energy_entity, self._handle_meter_state)
+        )
         self._notify_state()
 
+    @property
+    def meter_available(self) -> bool:
+        return self._meter_available
+
+    @callback
+    def _handle_meter_state(self, _event=None) -> None:
+        _, error = self._read_energy_kwh()
+        available = error is None
+        if self._meter_available != available:
+            self._meter_available = available
+            _LOGGER.info("Profile logger meter for %s is %s", self.slug, "available again" if available else "unavailable")
+            self._notify_state()
+
     async def async_shutdown(self) -> None:
+        self._stopping = True
         self._cancel_next_sample()
 
     def add_state_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -423,15 +447,15 @@ class ProfileLoggerRuntime:
                             "entity_id": self.meta_entity_id,
                             "program_key": normalized_program,
                         }
-                    if duration <= 0:
+                    if not math.isfinite(duration) or duration <= 0:
                         return {
                             "ok": False,
                             "reason": "invalid_duration_minutes",
                             "entity_id": self.meta_entity_id,
                             "program_key": normalized_program,
                         }
-                    estimated[normalized_program] = duration
                     added[normalized_program] = duration
+                estimated.update(added)
                 await self._store.async_save(self._data)
                 self._notify_state()
                 return {
@@ -712,6 +736,8 @@ class ProfileLoggerRuntime:
             raw_value = float(state.state)
         except (TypeError, ValueError):
             return None, ERROR_ENERGY_ENTITY_INVALID
+        if not math.isfinite(raw_value):
+            return None, ERROR_ENERGY_ENTITY_INVALID
         unit = state.attributes.get("unit_of_measurement")
         if unit == UnitOfEnergy.KILO_WATT_HOUR:
             normalized = raw_value
@@ -784,7 +810,15 @@ class ProfileLoggerRuntime:
 
     def _schedule_next_sample(self, due_at) -> None:
         self._cancel_next_sample()
-        self._unsub_sample = async_track_point_in_utc_time(self.hass, self.async_handle_scheduled_sample, due_at)
+        if self._stopping:
+            return
+
+        @callback
+        def run(_now) -> None:
+            if not self._stopping:
+                self.entry.async_create_task(self.hass, self.async_handle_scheduled_sample(), "EPS profile sample")
+
+        self._unsub_sample = async_track_point_in_utc_time(self.hass, run, due_at)
 
     def _cancel_next_sample(self) -> None:
         if self._unsub_sample is not None:

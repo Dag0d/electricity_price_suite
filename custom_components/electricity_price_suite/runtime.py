@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 import logging
+import math
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,6 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_point_in_time
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import slugify
 from homeassistant.util import dt as dt_util
 
@@ -52,6 +54,7 @@ from .const import (
     DEFAULT_PLANNER_DEVICES,
     DEFAULT_ROUND_DECIMALS,
     DOMAIN,
+    MONTHLY_TOTAL_METRICS,
     CONF_USE_TIBBER_PROVIDER_FINAL_PRICE,
 )
 from .models import PlanPayload, PlanResult, SlotRecord, SourceConfig, TariffChangeScheduleEntry, TimelineStats, utc_now_iso
@@ -63,8 +66,8 @@ from .plan_manager import (
     load_profile_logger_profile,
     reoptimize_plan_payload,
 )
-from .providers import fetch_from_source, normalize_slots, provider_supports_billing
-from .resolvers import resolve_logger_runtime
+from .providers import TOKEN_PROVIDERS, fetch_from_source, normalize_slots, provider_supports_billing
+from .resolvers import loaded_runtimes, resolve_logger_runtime
 from .store import TimelineStore
 from .tariff_schedule import (
     derive_absolute_surcharge_from_final_prices,
@@ -81,7 +84,6 @@ from .timeline_stats import (
     filter_today_tomorrow_slots,
     has_primary_tomorrow_rows,
     missing_today_tomorrow_primary,
-    next_slot_start_after,
     parse_iso_local,
     pending_primary,
 )
@@ -92,14 +94,11 @@ _LOGGER = logging.getLogger(__name__)
 _TEN_MINUTE_METRICS = frozenset(
     {
         "consumption_today_kwh",
-        "consumption_month_kwh",
         "cost_today",
         "cost_today_incl_basic_fee",
-        "cost_month",
-        "cost_month_incl_basic_fee",
         "avg_paid_price_month",
     }
-)
+) | MONTHLY_TOTAL_METRICS
 
 
 def _as_bool(value: Any) -> bool:
@@ -230,6 +229,10 @@ class TimelineRuntime:
         self._unsub_scheduled_update = None
         self._unsub_scheduled_poll = None
         self._unsub_consumption_sample = None
+        self._updates_started = False
+        self._provider_availability: dict[str, bool] = {}
+        self._rejected_provider_ids: set[str] = set()
+        self._meter_available = True
 
         self.latest_stats = TimelineStats(
             state=None,
@@ -242,12 +245,6 @@ class TimelineRuntime:
         )
         self.latest_consumption_metrics: dict[str, Any] = {}
         self._last_ten_minute_bucket: str | None = None
-
-    def _apply_energy_price_formula(self, market_price_per_kwh: float) -> float:
-        gross = ((float(market_price_per_kwh) * (1.0 + (self.energy_surcharge_percent / 100.0))) + self.energy_surcharge_absolute) * (
-            1.0 + (self.energy_tax_percent / 100.0)
-        )
-        return gross
 
     def _current_tariff_payload(self) -> dict[str, Any]:
         return {
@@ -361,7 +358,6 @@ class TimelineRuntime:
         new_sources = self._source_chain_with_billing(new_billing)
         merged_options = dict(self.entry.options)
         merged_options.update(payload)
-        merged_options[CONF_SOURCE_CHAIN] = new_sources
         self.hass.config_entries.async_update_entry(self.entry, options=merged_options)
         self.source_chain = new_sources
         self.store.replace_sources(new_sources)
@@ -435,7 +431,7 @@ class TimelineRuntime:
                 if best_priority is not None and int(source.get("priority", 9999)) >= best_priority:
                     continue
             slots, attempt = await fetch_from_source(self.hass, source)
-            self.store.set_source_health(str(source.get("id")), attempt.success, attempt.reason)
+            self._record_provider_attempt(source, attempt.success, attempt.reason)
             if not slots:
                 continue
             slots = self._filter_today_tomorrow_slots(slots)
@@ -451,6 +447,7 @@ class TimelineRuntime:
             merged = self.store.upsert_staged_slots(slots)
             for key in merged_debug:
                 merged_debug[key] += merged[key]
+        self._request_provider_reauth()
         return merged_debug
 
     async def _apply_due_scheduled_tariff_changes(self) -> dict[str, Any] | None:
@@ -587,12 +584,15 @@ class TimelineRuntime:
         promoted_completed_months = self.store.promote_completed_months_from_daily_rollups(self.timezone)
         compacted_historical_slots = self.store.compact_historical_slot_metadata(self.timezone)
         purged_old_staged_slots = self.store.purge_old_staged_slots(self.timezone)
-        if not self.store.get_sources():
-            for idx, source in enumerate(self.source_chain):
-                self.store.upsert_source(self._normalize_source(source, idx))
-            await self.store.async_save()
-        elif (
-            pruned_unpriced_consumption
+        if CONF_SOURCE_CHAIN not in self.entry.options and CONF_SOURCE_CHAIN not in self.entry.data:
+            self.source_chain = self.store.get_sources()
+        configured_sources = self._source_chain_with_billing(self.billing_slot_minutes)
+        sources_changed = configured_sources != self.store.get_sources()
+        if sources_changed:
+            self.store.replace_sources(configured_sources)
+        if (
+            sources_changed
+            or pruned_unpriced_consumption
             or compacted_consumption_slots
             or promoted_completed_months
             or compacted_historical_slots
@@ -604,14 +604,32 @@ class TimelineRuntime:
         await self._apply_due_scheduled_tariff_changes()
         await self._rebuild_from_store()
         if self.has_consumption_tracking:
-            self.latest_consumption_metrics = self._compute_consumption_metrics()
-        else:
-            self.latest_consumption_metrics = {}
+            self._set_meter_availability(self._read_consumption_energy_kwh() is not None)
+
+    @callback
+    def start_updates(self, *, refresh_on_start: bool) -> None:
+        self._updates_started = True
         self._schedule_next_time_update()
         self._schedule_next_poll_update()
         self._schedule_next_consumption_sample()
 
+        async def finish_startup(_hass: HomeAssistant) -> None:
+            if not self._updates_started:
+                return
+            if refresh_on_start:
+                await self._handle_scheduled_poll(datetime.now(ZoneInfo(self.timezone)))
+            else:
+                await self._maybe_reoptimize_plans_after_data_update()
+                self._request_provider_reauth()
+
+        @callback
+        def finish_startup_when_loaded(hass: HomeAssistant) -> None:
+            self.entry.async_create_background_task(hass, finish_startup(hass), "EPS startup refresh")
+
+        self.entry.async_on_unload(async_at_started(self.hass, finish_startup_when_loaded))
+
     async def async_shutdown(self) -> None:
+        self._updates_started = False
         if self._unsub_scheduled_update is not None:
             self._unsub_scheduled_update()
             self._unsub_scheduled_update = None
@@ -685,6 +703,63 @@ class TimelineRuntime:
             chain = [s for s in chain if str(s.get("id")) in wanted]
         return chain
 
+    @property
+    def price_data_available(self) -> bool:
+        return (
+            self.latest_stats.current_price is not None
+            or any(
+                self._provider_availability.get(str(source["id"]), True)
+                for source in self._enabled_sources()
+            )
+        )
+
+    @property
+    def meter_available(self) -> bool:
+        return self._meter_available
+
+    def _set_meter_availability(self, available: bool) -> None:
+        if available != self._meter_available:
+            _LOGGER.info("Consumption meter for %s is %s", self.timeline_slug, "available again" if available else "unavailable")
+            self._meter_available = available
+
+    def _record_provider_attempt(self, source: SourceConfig, success: bool, reason: str | None) -> None:
+        source_id = str(source.get("id"))
+        self.store.set_source_health(source_id, success, reason)
+        if not any(
+            item.get("id") == source_id
+            and item.get("type") == source.get("type")
+            and item.get("token") == source.get("token")
+            for item in self._enabled_sources()
+        ):
+            return
+        available = success or reason == "no_slots"
+        previous = self._provider_availability.get(source_id, True)
+        self._provider_availability[source_id] = available
+        if available != previous:
+            _LOGGER.info("Price provider %s for %s is %s", source_id, self.timeline_slug, "available again" if available else "unavailable")
+
+        if reason == "invalid_auth" and source.get("type") in TOKEN_PROVIDERS:
+            self._rejected_provider_ids.add(source_id)
+        elif available:
+            self._rejected_provider_ids.discard(source_id)
+
+    def _request_provider_reauth(self) -> None:
+        if self._updates_started and self._rejected_provider_ids:
+            self.entry.async_start_reauth(self.hass, context={"provider_id": min(self._rejected_provider_ids)})
+
+    @callback
+    def _track_update(self, when: datetime, handler, *, background: bool = False):
+        @callback
+        def run(now: datetime) -> None:
+            if not self._updates_started:
+                return
+            if background:
+                self.entry.async_create_background_task(self.hass, handler(now), "EPS price refresh")
+            else:
+                self.entry.async_create_task(self.hass, handler(now), "EPS timeline update")
+
+        return async_track_point_in_time(self.hass, run, dt_util.as_utc(when))
+
     async def async_refresh_timeline(
         self,
         *,
@@ -749,7 +824,7 @@ class TimelineRuntime:
 
             slots, attempt = await fetch_from_source(self.hass, source)
             fetched_source_chain = True
-            self.store.set_source_health(str(source.get("id")), attempt.success, attempt.reason)
+            self._record_provider_attempt(source, attempt.success, attempt.reason)
 
             if not slots:
                 attempt_log.append(attempt.to_dict())
@@ -808,7 +883,9 @@ class TimelineRuntime:
         await self.store.async_save()
 
         self.latest_stats = self._compute_timeline_stats()
-        await self._maybe_reoptimize_plans_after_data_update()
+        if self._updates_started:
+            self._request_provider_reauth()
+            await self._maybe_reoptimize_plans_after_data_update()
         self._schedule_next_poll_update()
 
         has_rows = bool(self.store.get_slots())
@@ -820,7 +897,7 @@ class TimelineRuntime:
 
         status = "ok" if has_rows else "no_data"
 
-        _LOGGER.info(
+        _LOGGER.debug(
             "timeline refresh %s: status=%s used_sources=%s pending_primary=%s merged=%s",
             self.timeline_slug,
             status,
@@ -881,45 +958,6 @@ class TimelineRuntime:
                 return True
 
         return False
-
-    async def async_add_source(self, source: dict[str, Any]) -> dict[str, Any]:
-        next_priority = len(self.store.get_sources())
-        normalized = self._normalize_source(source, fallback_priority=next_priority)
-        self.store.upsert_source(normalized)
-        await self.store.async_save()
-        return {
-            "status": "ok",
-            "timeline_entity": self.timeline_entity_id,
-            "source": normalized,
-            "source_count": len(self.store.get_sources()),
-        }
-
-    async def async_list_sources(self, source_id: str | None = None) -> dict[str, Any]:
-        if source_id:
-            source = self.store.get_source(source_id)
-            return {
-                "status": "ok" if source else "not_found",
-                "timeline_entity": self.timeline_entity_id,
-                "source": source,
-            }
-        sources = self.store.get_sources()
-        return {
-            "status": "ok",
-            "timeline_entity": self.timeline_entity_id,
-            "source_ids": [str(item.get("id")) for item in sources],
-            "count": len(sources),
-        }
-
-    async def async_delete_source(self, source_id: str) -> dict[str, Any]:
-        deleted = self.store.delete_source(source_id)
-        if deleted:
-            await self.store.async_save()
-        return {
-            "status": "ok" if deleted else "not_found",
-            "timeline_entity": self.timeline_entity_id,
-            "deleted_source_id": source_id if deleted else None,
-            "source_count": len(self.store.get_sources()),
-        }
 
     async def async_cleanup_timeline_storage(
         self,
@@ -1251,12 +1289,15 @@ class TimelineRuntime:
         }
         normalized = normalize_slots(slots_payload, source)
         normalized = self._finalize_slot_records(normalized)
+        if not normalized:
+            raise ValueError("No valid price slots were supplied")
         if is_primary:
             normalized = [
                 SlotRecord(
                     start_time=s.start_time,
                     market_price_per_kwh=s.market_price_per_kwh,
                     price_per_kwh=s.price_per_kwh,
+                    provider_final_price_per_kwh=s.provider_final_price_per_kwh,
                     source_id=s.source_id,
                     source_priority=s.source_priority,
                     is_primary_source=True,
@@ -1295,7 +1336,7 @@ class TimelineRuntime:
         )
 
         return {
-            "status": "ok" if normalized else "no_data",
+            "status": "ok",
             "timeline_entity": self.timeline_entity_id,
             "rows_received": len(normalized),
             "merge_debug": merged,
@@ -1336,27 +1377,11 @@ class TimelineRuntime:
 
         if profile_logger_entity:
             logger_runtime, implicit_program_key = resolve_logger_runtime(
-                self.hass.data.get(DOMAIN, {}),
+                loaded_runtimes(self.hass),
                 profile_logger_entity,
             )
             if logger_runtime is None:
-                result = self._build_no_candidate_result("profile_logger_not_found")
-                return await self._persist_plan_result(
-                    planner_name=planner_name,
-                    device_name=device_name,
-                    result=result,
-                    deadline_mode=deadline_mode,
-                    deadline_minutes=deadline_minutes,
-                    latest_start=latest_start,
-                    latest_finish=latest_finish,
-                    max_extra_cost_percent=max_extra_cost_percent,
-                    prefer_earliest=prefer_earliest,
-                    align_start_to_billing_slot=align_start_to_billing_slot,
-                    profile_source="profile_logger",
-                    profile_meta={"entity_id": profile_logger_entity},
-                    program_key_used=program_key_used,
-                    program_display_name_used=program_display_name_used,
-                )
+                raise ValueError("profile_logger_not_found")
             effective_program_key = program_key or implicit_program_key
             (
                 loaded_profile,
@@ -1388,6 +1413,8 @@ class TimelineRuntime:
                         "estimated_runtime_minutes": estimated_runtime,
                     }
                 else:
+                    if load_reason in {"missing_program_key", "profile_not_found"}:
+                        raise ValueError(load_reason)
                     result = self._build_no_candidate_result(load_reason)
                     return await self._persist_plan_result(
                         planner_name=planner_name,
@@ -1433,6 +1460,8 @@ class TimelineRuntime:
             reference_time=None,
         )
 
+        if result.reason and result.reason.startswith(("invalid_", "missing_")):
+            raise ValueError(result.reason)
         return await self._persist_plan_result(
             planner_name=planner_name,
             device_name=device_name,
@@ -1711,7 +1740,7 @@ class TimelineRuntime:
             program_key = profile_meta.get("program_key")
             if isinstance(profile_logger_entity, str) and isinstance(program_key, str):
                 logger_runtime, implicit_program_key = resolve_logger_runtime(
-                    self.hass.data.get(DOMAIN, {}),
+                    loaded_runtimes(self.hass),
                     profile_logger_entity,
                 )
                 if logger_runtime is not None:
@@ -1785,6 +1814,8 @@ class TimelineRuntime:
         try:
             value = float(state.state)
         except (TypeError, ValueError):
+            return None
+        if not math.isfinite(value):
             return None
         unit = state.attributes.get("unit_of_measurement")
         if unit == UnitOfEnergy.WATT_HOUR:
@@ -1865,6 +1896,7 @@ class TimelineRuntime:
         tz = ZoneInfo(self.timezone)
         now = datetime.now(tz)
         current_energy_kwh = self._read_consumption_energy_kwh()
+        self._set_meter_availability(current_energy_kwh is not None)
         snapshot = self.store.get_consumption_last_snapshot()
 
         if current_energy_kwh is None:
@@ -1965,7 +1997,7 @@ class TimelineRuntime:
             previous_attributes=self.latest_stats.attributes,
         )
 
-    def _compute_consumption_metrics(self) -> dict[str, Any]:
+    def _compute_consumption_metrics(self, *, reference_time: datetime | None = None) -> dict[str, Any]:
         if not self.has_consumption_tracking:
             return {}
         return build_consumption_metrics(
@@ -1983,6 +2015,7 @@ class TimelineRuntime:
             current_month_fixed_fee_mode=self.current_month_fixed_fee_mode,
             avg_price_include_basic_fee=self.avg_price_include_basic_fee,
             consumption_energy_entity=self.consumption_energy_entity,
+            reference_time=reference_time,
         )
 
     def _floor_to_minutes(self, dt_value: datetime, minutes: int) -> datetime:
@@ -2111,7 +2144,7 @@ class TimelineRuntime:
             if sensor is not None:
                 sensor.async_write_if_changed()
         for metric, sensor in self.consumption_sensors.items():
-            if publish_ten_minute_metrics or metric not in _TEN_MINUTE_METRICS:
+            if publish_ten_minute_metrics or sensor.availability_changed or metric not in _TEN_MINUTE_METRICS:
                 sensor.async_write_if_changed()
 
     @callback
@@ -2120,21 +2153,16 @@ class TimelineRuntime:
 
     @callback
     def _schedule_next_time_update(self) -> None:
+        if not self._updates_started:
+            return
         if self._unsub_scheduled_update is not None:
             self._unsub_scheduled_update()
             self._unsub_scheduled_update = None
 
         next_update = self._next_time_update_dt()
-        if next_update is None:
-            return
+        self._unsub_scheduled_update = self._track_update(next_update, self._handle_scheduled_time_update)
 
-        self._unsub_scheduled_update = async_track_point_in_time(
-            self.hass,
-            self._handle_scheduled_time_update,
-            dt_util.as_utc(next_update),
-        )
-
-    def _next_time_update_dt(self) -> datetime | None:
+    def _next_time_update_dt(self) -> datetime:
         tz = ZoneInfo(self.timezone)
         now = datetime.now(tz)
         slot_minutes = 60 if self.billing_slot_minutes == 60 else 15
@@ -2146,14 +2174,10 @@ class TimelineRuntime:
             next_boundary = next_boundary.replace(second=0, microsecond=0)
         return next_boundary
 
-    def _next_slot_start_after(self, now: datetime) -> datetime | None:
-        return next_slot_start_after(self.store.get_slots(), now, self.timezone)
-
     async def _handle_scheduled_time_update(self, _now: datetime) -> None:
         local_now = _now.astimezone(ZoneInfo(self.timezone))
-        if self._should_defer_due_schedule_activation(local_now):
-            # Keep the last visible state stable until the consumption sample
-            # closes the old day and activates the new billing model.
+        if self._should_defer_due_schedule_activation(local_now) or self._is_month_rollover_sample(local_now):
+            # The midnight meter sample closes the old billing period before publishing the new one.
             self._schedule_next_time_update()
             self._schedule_next_poll_update()
             return
@@ -2168,6 +2192,8 @@ class TimelineRuntime:
 
     @callback
     def _schedule_next_poll_update(self) -> None:
+        if not self._updates_started:
+            return
         if self._unsub_scheduled_poll is not None:
             self._unsub_scheduled_poll()
             self._unsub_scheduled_poll = None
@@ -2176,11 +2202,7 @@ class TimelineRuntime:
         if next_poll is None:
             return
 
-        self._unsub_scheduled_poll = async_track_point_in_time(
-            self.hass,
-            self._handle_scheduled_poll,
-            dt_util.as_utc(next_poll),
-        )
+        self._unsub_scheduled_poll = self._track_update(next_poll, self._handle_scheduled_poll, background=True)
 
     def _next_poll_dt(self, status: str) -> datetime | None:
         tz = ZoneInfo(self.timezone)
@@ -2200,16 +2222,7 @@ class TimelineRuntime:
         if status in {"no_data", "tomorrow_only"}:
             return next_minute_mark((1, 31), now)
 
-        if status in {"today_only", "today_and_tomorrow_preview"}:
-            start_window = now.replace(hour=12, minute=1, second=0, microsecond=0)
-            if now < start_window:
-                return start_window
-            end_window = now.replace(hour=23, minute=46, second=0, microsecond=0)
-            if now > end_window:
-                return (now + timedelta(days=1)).replace(hour=12, minute=1, second=0, microsecond=0)
-            return next_minute_mark((1, 16, 31, 46), now)
-
-        if status == "tomorrow_not_from_provider_1":
+        if status in {"today_only", "today_and_tomorrow_preview", "tomorrow_not_from_provider_1"}:
             start_window = now.replace(hour=12, minute=1, second=0, microsecond=0)
             if now < start_window:
                 return start_window
@@ -2227,6 +2240,8 @@ class TimelineRuntime:
 
     @callback
     def _schedule_next_consumption_sample(self) -> None:
+        if not self._updates_started:
+            return
         if self._unsub_consumption_sample is not None:
             self._unsub_consumption_sample()
             self._unsub_consumption_sample = None
@@ -2243,15 +2258,14 @@ class TimelineRuntime:
             next_sample = next_sample.replace(second=30)
         if next_sample <= now:
             next_sample = now + timedelta(seconds=30)
-        self._unsub_consumption_sample = async_track_point_in_time(
-            self.hass,
-            self._handle_consumption_sample,
-            dt_util.as_utc(next_sample),
-        )
+        self._unsub_consumption_sample = self._track_update(next_sample, self._handle_consumption_sample)
 
     async def _handle_consumption_sample(self, _now: datetime) -> None:
-        await self._async_update_consumption_metrics(sample_now=True)
         local_now = _now.astimezone(ZoneInfo(self.timezone))
+        closes_month = self._is_month_rollover_sample(local_now)
+        await self._async_update_consumption_metrics(sample_now=True)
+        if closes_month:
+            self._publish_closed_month(local_now)
         if self._should_defer_due_schedule_activation(local_now):
             await self._apply_due_scheduled_tariff_changes()
         ten_minute_bucket = local_now.replace(
@@ -2262,6 +2276,25 @@ class TimelineRuntime:
         )
         self._last_ten_minute_bucket = ten_minute_bucket
         self._schedule_next_consumption_sample()
+
+    def _is_month_rollover_sample(self, local_now: datetime) -> bool:
+        if local_now.day != 1 or local_now.hour != 0 or local_now.minute != 0:
+            return False
+        previous_month = self.latest_consumption_metrics.get("month_started_at")
+        return previous_month is not None and previous_month.date() < local_now.date()
+
+    def _publish_closed_month(self, local_now: datetime) -> None:
+        month_start = local_now.replace(second=0, microsecond=0)
+        new_metrics = self.latest_consumption_metrics
+        self.latest_consumption_metrics = self._compute_consumption_metrics(
+            reference_time=month_start - timedelta(microseconds=1)
+        )
+        try:
+            for metric in MONTHLY_TOTAL_METRICS:
+                if (sensor := self.consumption_sensors.get(metric)) is not None:
+                    sensor.async_write_if_changed()
+        finally:
+            self.latest_consumption_metrics = new_metrics
 
     def _has_primary_tomorrow_rows(self) -> bool:
         return has_primary_tomorrow_rows(self.store.get_slots(), self.timezone, self.billing_slot_minutes)

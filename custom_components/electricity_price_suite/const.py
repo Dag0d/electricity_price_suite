@@ -72,6 +72,8 @@ ATTR_SLOTS = "slots"
 ATTR_START_TIME = "start_time"
 ATTR_PRICE_PER_KWH = "price_per_kwh"
 
+MONTHLY_TOTAL_METRICS = frozenset({"consumption_month_kwh", "cost_month", "cost_month_incl_basic_fee"})
+
 STORAGE_VERSION = 1
 STORAGE_KEY_PREFIX = f"{DOMAIN}_timeline_"
 LOGGER_STORAGE_VERSION = 1

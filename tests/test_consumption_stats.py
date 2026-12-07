@@ -3,7 +3,50 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from custom_components.electricity_price_suite import consumption_stats
 from custom_components.electricity_price_suite.consumption_stats import build_consumption_metrics
+
+
+def test_monthly_basics_and_rolling_power_exclude_outside_window(monkeypatch):
+    tz = ZoneInfo("UTC")
+    now = datetime(2026, 1, 3, 12, tzinfo=tz)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(consumption_stats, "datetime", FrozenDateTime)
+    common = {"avg_power_w": 200, "max_power_w": 450, "min_5m_power_w": 100}
+    metrics = build_consumption_metrics(
+        slots=[
+            {"start_time": "invalid"},
+            {"start_time": "2025-12-31T12:00:00+00:00", "consumption_kwh": 1, "energy_cost": -0.5},
+        ],
+        daily_rollups={
+            "invalid": {"date": "invalid"},
+            "yesterday": {"date": "2026-01-02", "consumption_kwh": 2, "energy_cost": 0.5},
+            "previous": {"date": "2025-12-30", "consumption_kwh": 1, "energy_cost": 0.5},
+        },
+        monthly_rollups={"2025-12": {"consumption_kwh": 8, "energy_cost": 1}},
+        power_buckets=[
+            {"start_time": "invalid"},
+            {"start_time": "2026-01-02T11:00:00+00:00", "end_time": "2026-01-02T11:15:00+00:00", **common},
+            {"start_time": "2026-01-02T11:55:00+00:00", "end_time": "2026-01-02T12:10:00+00:00", **common},
+        ],
+        power_active_block=None, timezone_name="UTC", round_decimals=4,
+        fixed_fee_monthly_amount=31, fixed_fee_daily_amount=1, fixed_fee_tax_percent=20,
+        fixed_fee_values_include_tax=False, current_month_fixed_fee_mode="full",
+        avg_price_include_basic_fee=True, consumption_energy_entity="sensor.meter",
+    )
+    assert metrics["cost_month_incl_basic_fee"] == pytest.approx(41.3)
+    assert metrics["cost_last_month"] == 1
+    assert metrics["avg_paid_price_last_month"] == pytest.approx(7.54)
+    assert metrics["avg_power_24h_w"] == 200
+    assert metrics["min_power_24h_w"] == 100
+    assert metrics["max_power_24h_w"] == 450
 
 
 def _today_slot(*, consumption_kwh: float, energy_cost: float) -> dict:

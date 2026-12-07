@@ -1,6 +1,8 @@
 .DS_Store
 __pycache__/
 *.pyc
+.coverage
+coverage.json
 automationen/
 
 # Legacy source files kept in repo root for reference only
