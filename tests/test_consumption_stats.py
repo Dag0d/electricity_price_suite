@@ -1,46 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-import importlib.util
-from pathlib import Path
-import sys
-from types import ModuleType
 from zoneinfo import ZoneInfo
 
-ROOT = Path(__file__).resolve().parents[1]
-PKG_ROOT = ROOT / "custom_components" / "electricity_price_suite"
-
-custom_components_pkg = sys.modules.setdefault("custom_components", ModuleType("custom_components"))
-custom_components_pkg.__path__ = [str(ROOT / "custom_components")]
-
-suite_pkg = sys.modules.setdefault(
-    "custom_components.electricity_price_suite",
-    ModuleType("custom_components.electricity_price_suite"),
-)
-suite_pkg.__path__ = [str(PKG_ROOT)]
-
-models_module = ModuleType("custom_components.electricity_price_suite.models")
-models_module.ConsumptionDailyRollup = dict
-models_module.ConsumptionMonthlyRollup = dict
-models_module.ConsumptionPowerActiveBlock = dict
-models_module.ConsumptionPowerBucketRow = dict
-models_module.ConsumptionSlotRow = dict
-sys.modules[models_module.__name__] = models_module
-
-time_utils_module = ModuleType("custom_components.electricity_price_suite.time_utils")
-time_utils_module.parse_iso_in_tz = lambda value, tz: datetime.fromisoformat(str(value)).astimezone(tz)
-sys.modules[time_utils_module.__name__] = time_utils_module
-
-spec = importlib.util.spec_from_file_location(
-    "custom_components.electricity_price_suite.consumption_stats",
-    PKG_ROOT / "consumption_stats.py",
-)
-consumption_stats_module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = consumption_stats_module
-assert spec.loader is not None
-spec.loader.exec_module(consumption_stats_module)
-
-build_consumption_metrics = consumption_stats_module.build_consumption_metrics
+from custom_components.electricity_price_suite.consumption_stats import build_consumption_metrics
 
 
 def _today_slot(*, consumption_kwh: float, energy_cost: float) -> dict:

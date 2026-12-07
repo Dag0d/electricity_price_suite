@@ -1,68 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-import importlib.util
-from pathlib import Path
-import sys
-from typing import TypedDict
-from types import ModuleType
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-ROOT = Path(__file__).resolve().parents[1]
-PKG_ROOT = ROOT / "custom_components" / "electricity_price_suite"
-
-custom_components_pkg = sys.modules.setdefault("custom_components", ModuleType("custom_components"))
-custom_components_pkg.__path__ = [str(ROOT / "custom_components")]
-
-suite_pkg = sys.modules.setdefault(
-    "custom_components.electricity_price_suite",
-    ModuleType("custom_components.electricity_price_suite"),
+from custom_components.electricity_price_suite import timeline_stats as timeline_stats_module
+from custom_components.electricity_price_suite.timeline_stats import (
+    expected_slots_for_day,
+    has_primary_tomorrow_rows,
+    missing_today_tomorrow_primary,
 )
-suite_pkg.__path__ = [str(PKG_ROOT)]
-
-
-class SlotRow(TypedDict):
-    start_time: str
-    market_price_per_kwh: float
-    price_per_kwh: float
-    provider_final_price_per_kwh: float | None
-    source_id: str
-    source_priority: int
-    is_primary_source: bool
-    observed_at: str
-
-
-class SlotRecord(SlotRow):
-    pass
-
-
-class TimelineStats:
-    pass
-
-
-models_module = ModuleType("custom_components.electricity_price_suite.models")
-models_module.SlotRow = SlotRow
-models_module.SlotRecord = SlotRecord
-models_module.TimelineStats = TimelineStats
-sys.modules[models_module.__name__] = models_module
-
-time_utils_module = ModuleType("custom_components.electricity_price_suite.time_utils")
-time_utils_module.format_iso = lambda dt, timespec="seconds": dt.isoformat(timespec=timespec)
-time_utils_module.parse_iso_in_tz = lambda value, tz: datetime.fromisoformat(value).astimezone(tz)
-sys.modules[time_utils_module.__name__] = time_utils_module
-
-spec = importlib.util.spec_from_file_location(
-    "custom_components.electricity_price_suite.timeline_stats",
-    PKG_ROOT / "timeline_stats.py",
-)
-timeline_stats_module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = timeline_stats_module
-assert spec.loader is not None
-spec.loader.exec_module(timeline_stats_module)
-
-expected_slots_for_day = timeline_stats_module.expected_slots_for_day
-has_primary_tomorrow_rows = timeline_stats_module.has_primary_tomorrow_rows
-missing_today_tomorrow_primary = timeline_stats_module.missing_today_tomorrow_primary
 
 
 def _build_primary_rows_for_day(target_day, tz: ZoneInfo, slot_minutes: int, count: int) -> list[dict]:
@@ -107,3 +54,62 @@ def test_primary_tomorrow_requires_complete_slot_set():
 
     assert missing_today_tomorrow_primary(rows, "Europe/Berlin", 15) == (False, True)
     assert has_primary_tomorrow_rows(rows, "Europe/Berlin", 15) is False
+
+
+def test_timeline_updated_at_tracks_prices_and_coverage(monkeypatch):
+    tz = ZoneInfo("Europe/Berlin")
+    now = datetime(2026, 12, 7, 12, tzinfo=tz)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(timeline_stats_module, "datetime", FrozenDateTime)
+    rows = _build_primary_rows_for_day(now.date(), tz, 60, 24)
+    staged = _build_primary_rows_for_day(now.date() + timedelta(days=1), tz, 60, 24)
+    store = SimpleNamespace(
+        get_slots=lambda: rows,
+        get_staged_slots=lambda: staged,
+        last_primary_refresh_at=None,
+        last_source_chain_fetch_at=None,
+        last_successful_source_id=None,
+        source_health={},
+    )
+
+    def build(previous=None):
+        return timeline_stats_module.build_timeline_stats(
+            store=store,
+            timezone_name="Europe/Berlin",
+            currency="EUR",
+            round_decimals=4,
+            fallback_slot_minutes=60,
+            energy_surcharge_percent=0,
+            energy_surcharge_absolute=0,
+            energy_tax_percent=0,
+            previous_attributes=previous,
+        ).attributes
+
+    first = build()
+    assert first["updated_at"] == now.isoformat()
+    assert first["tomorrow_status"] == "preview"
+
+    now += timedelta(hours=1)
+    assert build(first) == first
+    store.last_source_chain_fetch_at = now.isoformat()
+    refreshed = build(first)
+    assert refreshed["last_source_chain_fetch_at"] == now.isoformat()
+    assert refreshed["updated_at"] == first["updated_at"]
+
+    now += timedelta(minutes=15)
+    rows.extend(staged)
+    staged.clear()
+    promoted = build(refreshed)
+    assert promoted["data"] == refreshed["data"]
+    assert promoted["tomorrow_status"] == "ok"
+    assert promoted["updated_at"] == now.isoformat()
+
+    now += timedelta(minutes=15)
+    rows[0]["price_per_kwh"] = 0.2
+    repriced = build(promoted)
+    assert repriced["updated_at"] == now.isoformat()

@@ -88,6 +88,20 @@ from .timeline_stats import (
 from .time_utils import format_iso, parse_iso_aware
 
 _LOGGER = logging.getLogger(__name__)
+
+_TEN_MINUTE_METRICS = frozenset(
+    {
+        "consumption_today_kwh",
+        "consumption_month_kwh",
+        "cost_today",
+        "cost_today_incl_basic_fee",
+        "cost_month",
+        "cost_month_incl_basic_fee",
+        "avg_paid_price_month",
+    }
+)
+
+
 def _as_bool(value: Any) -> bool:
     if isinstance(value, bool):
         return value
@@ -227,6 +241,7 @@ class TimelineRuntime:
             status="no_data",
         )
         self.latest_consumption_metrics: dict[str, Any] = {}
+        self._last_ten_minute_bucket: str | None = None
 
     def _apply_energy_price_formula(self, market_price_per_kwh: float) -> float:
         gross = ((float(market_price_per_kwh) * (1.0 + (self.energy_surcharge_percent / 100.0))) + self.energy_surcharge_absolute) * (
@@ -1000,7 +1015,7 @@ class TimelineRuntime:
                     self.plan_sensors[plan_key].async_update_from_payload(payload)
 
         await self._rebuild_from_store()
-        self.write_state_entities()
+        self._write_time_based_sensors(publish_ten_minute_metrics=clear_consumption)
         return summary
 
     async def async_schedule_tariff_change(
@@ -1947,6 +1962,7 @@ class TimelineRuntime:
             energy_surcharge_percent=self.energy_surcharge_percent,
             energy_surcharge_absolute=self.energy_surcharge_absolute,
             energy_tax_percent=self.energy_tax_percent,
+            previous_attributes=self.latest_stats.attributes,
         )
 
     def _compute_consumption_metrics(self) -> dict[str, Any]:
@@ -2085,17 +2101,18 @@ class TimelineRuntime:
     ) -> list[SlotRecord]:
         return filter_slots_for_missing_days(slots, need_today, need_tomorrow, self.timezone)
 
-    def _write_time_based_sensors(self) -> None:
-        if self.timeline_sensor is not None:
-            self.timeline_sensor.async_write_ha_state()
-        if self.status_sensor is not None:
-            self.status_sensor.async_write_ha_state()
-        if self.current_price_sensor is not None:
-            self.current_price_sensor.async_write_ha_state()
-        if self.current_market_price_sensor is not None:
-            self.current_market_price_sensor.async_write_ha_state()
-        for sensor in self.consumption_sensors.values():
-            sensor.async_write_ha_state()
+    def _write_time_based_sensors(self, *, publish_ten_minute_metrics: bool = False) -> None:
+        for sensor in (
+            self.timeline_sensor,
+            self.status_sensor,
+            self.current_price_sensor,
+            self.current_market_price_sensor,
+        ):
+            if sensor is not None:
+                sensor.async_write_if_changed()
+        for metric, sensor in self.consumption_sensors.items():
+            if publish_ten_minute_metrics or metric not in _TEN_MINUTE_METRICS:
+                sensor.async_write_if_changed()
 
     @callback
     def write_state_entities(self) -> None:
@@ -2237,7 +2254,13 @@ class TimelineRuntime:
         local_now = _now.astimezone(ZoneInfo(self.timezone))
         if self._should_defer_due_schedule_activation(local_now):
             await self._apply_due_scheduled_tariff_changes()
-        self._write_time_based_sensors()
+        ten_minute_bucket = local_now.replace(
+            minute=local_now.minute // 10 * 10, second=0, microsecond=0
+        ).isoformat()
+        self._write_time_based_sensors(
+            publish_ten_minute_metrics=ten_minute_bucket != self._last_ten_minute_bucket
+        )
+        self._last_ten_minute_bucket = ten_minute_bucket
         self._schedule_next_consumption_sample()
 
     def _has_primary_tomorrow_rows(self) -> bool:

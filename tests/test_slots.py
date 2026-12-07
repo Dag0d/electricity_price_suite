@@ -47,7 +47,9 @@ def test_merge_rank_overwrite_policy():
 
     higher = SlotRecord(
         start_time="2026-03-06T00:00:00+01:00",
+        market_price_per_kwh=0.22,
         price_per_kwh=0.22,
+        provider_final_price_per_kwh=None,
         source_id="primary",
         source_priority=0,
         is_primary_source=True,
@@ -55,7 +57,9 @@ def test_merge_rank_overwrite_policy():
     )
     lower = SlotRecord(
         start_time="2026-03-06T00:00:00+01:00",
+        market_price_per_kwh=0.50,
         price_per_kwh=0.50,
+        provider_final_price_per_kwh=None,
         source_id="low",
         source_priority=9,
         is_primary_source=False,

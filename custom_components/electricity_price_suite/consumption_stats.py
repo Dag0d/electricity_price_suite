@@ -281,7 +281,6 @@ def build_consumption_metrics(
         "avg_power_24h_w": rounded_power(power_avg_24h),
         "min_power_24h_w": rounded_power(power_min_24h),
         "max_power_24h_w": rounded_power(power_max_24h),
-        "last_updated": now.isoformat(timespec="seconds"),
         "fixed_fee_monthly_amount": float(fixed_fee_monthly_amount),
         "fixed_fee_daily_amount": float(fixed_fee_daily_amount),
         "fixed_fee_tax_percent": float(fixed_fee_tax_percent),

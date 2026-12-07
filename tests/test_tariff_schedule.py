@@ -1,39 +1,11 @@
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
-import sys
-from types import ModuleType
-
-ROOT = Path(__file__).resolve().parents[1]
-PKG_ROOT = ROOT / "custom_components" / "electricity_price_suite"
-
-custom_components_pkg = sys.modules.setdefault("custom_components", ModuleType("custom_components"))
-custom_components_pkg.__path__ = [str(ROOT / "custom_components")]
-
-suite_pkg = sys.modules.setdefault(
-    "custom_components.electricity_price_suite",
-    ModuleType("custom_components.electricity_price_suite"),
+from custom_components.electricity_price_suite.tariff_schedule import (
+    derive_absolute_surcharge_from_final_prices,
+    parse_effective_from,
+    parse_final_price_lines,
+    round_absolute_surcharge,
 )
-suite_pkg.__path__ = [str(PKG_ROOT)]
-
-time_utils_module = ModuleType("custom_components.electricity_price_suite.time_utils")
-time_utils_module.format_iso = lambda dt, timespec="seconds": dt.isoformat(timespec=timespec)
-sys.modules[time_utils_module.__name__] = time_utils_module
-
-spec = importlib.util.spec_from_file_location(
-    "custom_components.electricity_price_suite.tariff_schedule",
-    PKG_ROOT / "tariff_schedule.py",
-)
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-assert spec.loader is not None
-spec.loader.exec_module(module)
-
-derive_absolute_surcharge_from_final_prices = module.derive_absolute_surcharge_from_final_prices
-parse_effective_from = module.parse_effective_from
-parse_final_price_lines = module.parse_final_price_lines
-round_absolute_surcharge = module.round_absolute_surcharge
 
 
 def test_parse_final_price_lines_supports_sequence_format():

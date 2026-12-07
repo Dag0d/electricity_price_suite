@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026.12.1 - 2026-12-07
+
+### Changed
+- Timeline sensors publish only when their values or relevant attributes change. Diagnostic timestamps no longer trigger updates by themselves, and the price series, provider health, and diagnostic timestamps remain available live while staying out of Recorder history.
+- Daily and monthly consumption totals, daily and monthly costs with and without fixed fees, and the monthly average paid price publish on ten-minute boundaries. Energy sampling and cost accounting continue every 30 seconds, as do change checks for current-hour consumption, the daily average paid price, and 24-hour power metrics.
+
 ## 2026.10.1 - 2026-10-16
 
 ### Fixed

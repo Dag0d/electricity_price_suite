@@ -130,9 +130,31 @@ async def _async_setup_logger_entry(runtime: ProfileLoggerRuntime, async_add_ent
 
 class BaseSuiteEntity(SensorEntity):
     _attr_has_entity_name = True
+    _diagnostic_timestamps: frozenset[str] = frozenset()
 
     def __init__(self, runtime: TimelineRuntime) -> None:
         self.runtime = runtime
+        self._last_published_state: tuple[Any, dict[str, Any]] | None = None
+
+    @callback
+    def async_write_if_changed(self) -> None:
+        if self.hass is None:
+            return
+        attributes = {
+            key: value
+            for key, value in (self.extra_state_attributes or {}).items()
+            if key not in self._diagnostic_timestamps
+        }
+        if "source_health" in attributes:
+            # The store updates check times in place, even when provider health is stable.
+            attributes["source_health"] = {
+                source: {key: value for key, value in health.items() if key != "updated_at"}
+                for source, health in attributes["source_health"].items()
+            }
+        state = (self.native_value, attributes)
+        if state != self._last_published_state:
+            self.async_write_ha_state()
+            self._last_published_state = state
 
     @property
     def device_info(self) -> dict[str, Any]:
@@ -143,6 +165,8 @@ class TimelineSensor(BaseSuiteEntity):
     _attr_should_poll = False
     _attr_translation_key = "pricing_meta"
     _attr_icon = "mdi:cash"
+    _diagnostic_timestamps = frozenset({"updated_at", "last_primary_refresh_at", "last_source_chain_fetch_at"})
+    _unrecorded_attributes = _diagnostic_timestamps | {"data", "source_health"}
 
     def __init__(self, runtime: TimelineRuntime) -> None:
         super().__init__(runtime)
@@ -288,7 +312,6 @@ class TimelineConsumptionSensor(BaseSuiteEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         attrs = {
-            "last_updated": self.runtime.latest_consumption_metrics.get("last_updated"),
             "consumption_energy_entity": self.runtime.latest_consumption_metrics.get("consumption_energy_entity"),
         }
         if self.metric_key in {
@@ -328,6 +351,8 @@ class TimelineStatusSensor(BaseSuiteEntity):
     _attr_should_poll = False
     _attr_translation_key = "status"
     _attr_icon = "mdi:information"
+    _diagnostic_timestamps = frozenset({"last_source_chain_fetch_at"})
+    _unrecorded_attributes = _diagnostic_timestamps
 
     def __init__(self, runtime: TimelineRuntime) -> None:
         super().__init__(runtime)

@@ -1,54 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import importlib.util
-from pathlib import Path
-import sys
-from types import ModuleType
 import xml.etree.ElementTree as ET
 
-
-ROOT = Path(__file__).resolve().parents[1]
-PKG_ROOT = ROOT / "custom_components" / "electricity_price_suite"
-
-custom_components_pkg = sys.modules.setdefault("custom_components", ModuleType("custom_components"))
-custom_components_pkg.__path__ = [str(ROOT / "custom_components")]
-
-suite_pkg = sys.modules.setdefault(
-    "custom_components.electricity_price_suite",
-    ModuleType("custom_components.electricity_price_suite"),
-)
-suite_pkg.__path__ = [str(PKG_ROOT)]
-
-ha_core_module = ModuleType("homeassistant.core")
-ha_core_module.HomeAssistant = object
-sys.modules[ha_core_module.__name__] = ha_core_module
-
-aiohttp_client_module = ModuleType("homeassistant.helpers.aiohttp_client")
-aiohttp_client_module.async_get_clientsession = lambda hass: None
-sys.modules[aiohttp_client_module.__name__] = aiohttp_client_module
-
-models_module = ModuleType("custom_components.electricity_price_suite.models")
-models_module.SlotRecord = object
-models_module.SourceAttempt = object
-models_module.utc_now_iso = lambda: "2026-01-01T00:00:00Z"
-sys.modules[models_module.__name__] = models_module
-
-time_utils_module = ModuleType("custom_components.electricity_price_suite.time_utils")
-time_utils_module.format_iso = lambda dt, timespec="seconds": dt.isoformat(timespec=timespec)
-time_utils_module.parse_iso_aware = lambda value: datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-sys.modules[time_utils_module.__name__] = time_utils_module
-
-spec = importlib.util.spec_from_file_location(
-    "custom_components.electricity_price_suite.providers",
-    PKG_ROOT / "providers.py",
-)
-providers_module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = providers_module
-assert spec.loader is not None
-spec.loader.exec_module(providers_module)
-
-append_rows = providers_module._append_entsoe_period_rows
+from custom_components.electricity_price_suite.providers import _append_entsoe_period_rows as append_rows
 
 
 def test_entsoe_gap_fill_repeats_previous_price_for_missing_positions():

@@ -613,6 +613,15 @@ This integration includes local brand assets:
 
 ## Testing
 
+Run the unit tests together from the repository root in an environment with Home Assistant and pytest installed. For example, with Python 3.14:
+
+```bash
+python3.14 -m venv .venv
+. .venv/bin/activate
+python -m pip install 'homeassistant==2026.12.0' pytest
+python -m pytest -q
+```
+
 Repository includes unit tests in `tests/` for key logic:
 
 - slot normalization

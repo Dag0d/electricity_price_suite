@@ -212,6 +212,7 @@ def build_timeline_stats(
     energy_surcharge_percent: float,
     energy_surcharge_absolute: float,
     energy_tax_percent: float,
+    previous_attributes: dict[str, object] | None = None,
 ) -> TimelineStats:
     """Build the current timeline state and all exposed attributes."""
 
@@ -318,13 +319,31 @@ def build_timeline_stats(
         "last_primary_refresh_at": store.last_primary_refresh_at,
         "last_source_chain_fetch_at": store.last_source_chain_fetch_at,
         "last_successful_source_id": store.last_successful_source_id,
-        "source_health": store.source_health,
+        "source_health": {source: dict(health) for source, health in store.source_health.items()},
         "timeline_status": timeline_state,
         "energy_surcharge_percent": energy_surcharge_percent,
         "energy_surcharge_absolute": energy_surcharge_absolute,
         "energy_tax_percent": energy_tax_percent,
-        "updated_at": format_iso(now, timespec="seconds"),
     }
+
+    if previous_attributes is None:
+        previous_attributes = {}
+    last_updated = previous_attributes.get("updated_at")
+    coverage_keys = (
+        "expected_today_rows",
+        "expected_tomorrow_rows",
+        "today_complete",
+        "tomorrow_complete",
+        "tomorrow_status",
+        "timeline_status",
+    )
+    if (
+        not isinstance(last_updated, str)
+        or card != previous_attributes.get("data")
+        or any(attrs[key] != previous_attributes.get(key) for key in coverage_keys)
+    ):
+        last_updated = format_iso(now, timespec="seconds")
+    attrs["updated_at"] = last_updated
 
     state = round_value(avg_today, round_decimals)
     return TimelineStats(

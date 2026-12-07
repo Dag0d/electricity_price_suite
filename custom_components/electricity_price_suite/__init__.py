@@ -367,14 +367,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
         try:
             await runtime.async_refresh_timeline(override_sources=None)
-            if runtime.timeline_sensor is not None:
-                runtime.timeline_sensor.async_write_ha_state()
-            if runtime.status_sensor is not None:
-                runtime.status_sensor.async_write_ha_state()
-            if runtime.current_price_sensor is not None:
-                runtime.current_price_sensor.async_write_ha_state()
-            if runtime.current_market_price_sensor is not None:
-                runtime.current_market_price_sensor.async_write_ha_state()
+            runtime.write_state_entities()
         except Exception as err:
             _LOGGER.warning("initial refresh failed for timeline %s: %s", runtime.timeline_slug, err)
 
