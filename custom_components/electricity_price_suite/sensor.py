@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
@@ -20,6 +21,8 @@ from .runtime import TimelineRuntime
 from .time_utils import parse_iso_aware
 
 PARALLEL_UPDATES = 0
+
+_CENTS_PER_UNIT = 100
 
 _HISTORICAL_CONSUMPTION_METRICS = (
     "consumption_yesterday_kwh", "cost_yesterday", "cost_yesterday_incl_basic_fee",
@@ -57,6 +60,16 @@ _CONSUMPTION_SENSOR_SPECS: tuple[dict[str, str], ...] = (
 def _currency_mdi_icon(currency_code: str | None) -> str:
     code = str(currency_code or "").strip().lower()
     return f"mdi:currency-{code}" if code in _CURRENCY_ICON_CODES else "mdi:currency-usd"
+
+
+def _round_published_cost(value: float | None) -> float | None:
+    if value is None:
+        return None
+    amount = Decimal(str(value))
+    if not amount.is_finite():
+        return None
+    cents = (amount * _CENTS_PER_UNIT).to_integral_value(rounding=ROUND_HALF_UP)
+    return float(cents / _CENTS_PER_UNIT) or 0.0
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EPSConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -167,6 +180,8 @@ class PlanSensor(BaseSuiteEntity, RestoreEntity):
     _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:clock-time-three"
+    _diagnostic_timestamps = frozenset({"computed_at"})
+    _unrecorded_attributes = _diagnostic_timestamps
 
     def __init__(self, runtime: TimelineRuntime, plan_key: str, payload: dict[str, Any] | None) -> None:
         super().__init__(runtime)
@@ -188,7 +203,10 @@ class PlanSensor(BaseSuiteEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return dict(self._payload)
+        attributes = dict(self._payload)
+        if "best_cost" in attributes:
+            attributes["best_cost"] = _round_published_cost(attributes["best_cost"])
+        return attributes
 
     @property
     def device_info(self) -> dict[str, Any]:
@@ -276,6 +294,9 @@ class TimelineConsumptionSensor(BaseSuiteEntity):
     def __init__(self, runtime: TimelineRuntime, metric_key: str, translation_key: str, kind: str) -> None:
         super().__init__(runtime)
         self.metric_key = metric_key
+        self._round_cost = kind in {"money", "price"}
+        if self._round_cost:
+            self._attr_suggested_display_precision = 2
         self._attr_translation_key = translation_key
         self._attr_unique_id = f"{runtime.entry.entry_id}_{metric_key}"
         self.entity_id = runtime.consumption_entity_id(metric_key)
@@ -301,7 +322,8 @@ class TimelineConsumptionSensor(BaseSuiteEntity):
 
     @property
     def native_value(self):
-        return self.runtime.latest_consumption_metrics.get(self.metric_key)
+        value = self.runtime.latest_consumption_metrics.get(self.metric_key)
+        return _round_published_cost(value) if self._round_cost else value
 
     @property
     def last_reset(self) -> datetime | None:

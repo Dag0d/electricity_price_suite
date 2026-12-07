@@ -79,7 +79,7 @@
           "timeline_name": "A unique name for the tariff or use case this timeline represents.",
           "billing_slot_minutes": "Choose the interval at which your electricity price changes.",
           "cache_retention_days": "Number of days of price slots to keep for lookback statistics.",
-          "round_decimals": "Decimal places in displayed prices and consumption totals."
+          "round_decimals": "Decimal places in current prices, timeline prices, and consumption totals. Cost totals and average paid prices always use two decimal places."
         }
       },
       "provider_count": {
@@ -397,7 +397,7 @@
         "data_description": {
           "billing_slot_minutes": "Choose the interval at which your electricity price changes.",
           "cache_retention_days": "Number of days of price slots to keep for lookback statistics.",
-          "round_decimals": "Decimal places in displayed prices and consumption totals."
+          "round_decimals": "Decimal places in current prices, timeline prices, and consumption totals. Cost totals and average paid prices always use two decimal places."
         }
       }
     },

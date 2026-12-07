@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2026.12.3 - 2026-12-07
+
+### Changed
+- Publish cost totals, average paid prices, and the plan sensor's `best_cost` with two decimal places. Skip state writes when the rounded value and relevant attributes have not changed.
+- Keep the precision of internal cost accounting, plan action responses, current final and market prices, and timeline price data. Sensor update intervals are unchanged.
+
 ## 2026.12.2 - 2026-12-07
 
 ### Added

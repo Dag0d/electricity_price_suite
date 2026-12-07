@@ -107,8 +107,8 @@ def test_consumption_metrics_mix_negative_energy_costs_with_positive_fixed_fees(
     )
 
     assert metrics["cost_today"] == -0.25
-    assert metrics["cost_today_incl_basic_fee"] == -0.15
-    assert metrics["avg_paid_price_today"] == -0.15
+    assert metrics["cost_today_incl_basic_fee"] == pytest.approx(-0.15)
+    assert metrics["avg_paid_price_today"] == pytest.approx(-0.15)
 
 
 def test_consumption_metrics_include_daily_rollups_for_yesterday():

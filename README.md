@@ -201,7 +201,7 @@ Open **Configure** on an existing entry to edit the same settings. Only the entr
 | Timeline name | A distinct name for this market or tariff, for example `Home`. |
 | Billing slot length | Your tariff's billing interval, 15 or 60 minutes. EPS can aggregate 15-minute prices to hourly prices but cannot expand hourly prices to quarter-hours. |
 | Cache retention days | How long EPS keeps historical price slots. This does not set Recorder retention. |
-| Price rounding decimals | Decimal precision of published price values. |
+| Price rounding decimals | Decimal precision of current prices, timeline price data and consumption totals. Monetary totals and average paid prices publish two decimal places. |
 | Number of providers | One to four providers in priority order, starting with your preferred source. |
 | Provider | Tibber, SMARD, Energy-Charts or ENTSO-E. Only providers compatible with your billing interval are offered. |
 | Market area | Select the bidding zone that applies to your contract, for example `DE-LU`. Used by SMARD, Energy-Charts and ENTSO-E. |
@@ -292,6 +292,8 @@ Basic fee modes:
 For month-level `incl_basic_fee` sensors, the fee is shown as the current accumulated month-to-date share.
 
 Average paid price sensors can optionally include the configured basic fee through the timeline option `avg_price_include_basic_fee`.
+
+Cost totals and average paid prices are rounded to two decimals only when published to Home Assistant. EPS still calculates and stores costs without cent rounding. Sensor updates are skipped when the published state and relevant attributes are unchanged.
 
 ### Long-term statistics
 
@@ -476,7 +478,7 @@ Computes best start for one device using timeline data.
 - `plan_entity_id`: per-device per-planner plan entity id.
 - `best_start`: planned start datetime (ISO) or `null`.
 - `best_end`: planned finish datetime (ISO) or `null`.
-- `best_cost`: computed optimization cost or `null`.
+- `best_cost`: computed optimization cost or `null`. The plan sensor's attribute is rounded to two decimals; the action response retains the optimizer's precision.
 - `reason`: explanatory reason for `no-candidate`.
 - `requested_latest_start`: the originally requested latest-start boundary before any truncation by missing price data.
 

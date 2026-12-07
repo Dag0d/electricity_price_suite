@@ -1,17 +1,94 @@
 """Verify entity metadata, persistence and change-only publishing."""
 
 import asyncio
+from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from custom_components import electricity_price_suite as eps
 from custom_components.electricity_price_suite import runtime as runtime_module, sensor
 from custom_components.electricity_price_suite.const import DOMAIN
 from custom_components.electricity_price_suite.models import SourceAttempt
+from custom_components.electricity_price_suite.time_utils import parse_iso_aware
 
 from test_setup import current_slot, home_assistant, make_entry, source
 from test_silver_reliability import METER, METER_ATTRS, setup_entry, unload_entry
+
+
+@pytest.mark.parametrize(("key", "kind", "raw", "published"), [
+    ("cost_today", "money", 9.645, 9.65),
+    ("cost_month", "money", -9.645, -9.65),
+    ("avg_paid_price_today", "price", 0.12345, 0.12),
+    ("avg_paid_price_month", "price", None, None),
+    ("cost_yesterday", "money", -0.003, 0.0),
+    ("cost_last_month", "money", float("nan"), None),
+    ("consumption_month_kwh", "energy", 9.6457, 9.6457),
+    ("max_power_24h_w", "power", 123, 123),
+])
+def test_cost_rounding_changes_only_published_cost_values(key, kind, raw, published):
+    runtime = Mock(currency="EUR", latest_consumption_metrics={key: raw})
+    entity = sensor.TimelineConsumptionSensor(runtime, key, key, kind)
+    assert entity.native_value == published
+    assert runtime.latest_consumption_metrics[key] is raw
+
+
+def test_subcent_cost_changes_only_publish_at_a_cent_boundary():
+    runtime = Mock(currency="EUR", latest_consumption_metrics={})
+    entity = sensor.TimelineConsumptionSensor(runtime, "cost_today", "cost_today", "money")
+    entity.hass = object()
+    published = []
+    entity.async_write_ha_state = lambda: published.append(entity.native_value)
+    for raw in (9.6411, 9.6423, 9.6442, 9.6457):
+        runtime.latest_consumption_metrics["cost_today"] = raw
+        entity.async_write_if_changed()
+    assert published == [9.64, 9.65]
+    assert runtime.latest_consumption_metrics["cost_today"] == 9.6457
+
+
+def test_plan_cost_is_rounded_on_sensor_without_writing_timestamp_only_changes():
+    runtime = Mock()
+    payload = {"best_cost": 0.1264, "computed_at": "first"}
+    entity = sensor.PlanSensor(runtime, "washer", payload)
+    entity.hass = object()
+    entity.async_write_ha_state = Mock()
+    entity.async_write_if_changed()
+    assert payload["best_cost"] == 0.1264
+    assert entity.extra_state_attributes["best_cost"] == 0.13
+    entity.async_update_from_payload({"best_cost": 0.1299, "computed_at": "second"})
+    entity.async_write_ha_state.assert_called_once()
+    assert "computed_at" in entity._unrecorded_attributes
+    entity.async_update_from_payload({"best_cost": 0.134, "computed_at": "third", "reason": "changed"})
+    assert entity.async_write_ha_state.call_count == 2
+
+
+def test_current_price_sensors_keep_price_precision():
+    runtime = Mock(currency="EUR", latest_stats=SimpleNamespace(current_price=0.2468, current_market_price=-0.0123))
+    assert sensor.CurrentPriceSensor(runtime).native_value == 0.2468
+    assert sensor.CurrentMarketPriceSensor(runtime).native_value == -0.0123
+
+
+def test_subcent_bookings_accumulate_before_publication(tmp_path):
+    async def scenario():
+        hass = await home_assistant(tmp_path)
+        runtime = eps.TimelineRuntime(hass, make_entry({"consumption_energy_entity": METER}, {"round_decimals": 0}))
+        slot = current_slot(source())
+        runtime.store.upsert_slots([slot])
+        start = parse_iso_aware(slot.start_time)
+        end = start + timedelta(seconds=30)
+        cost = sensor.TimelineConsumptionSensor(runtime, "cost_today", "cost_today", "money")
+        for expected in [0.0, 0.01, 0.01]:
+            assert runtime._book_consumption_delta(start=start, end=end, delta_kwh=0.03)
+            runtime.latest_consumption_metrics = runtime._compute_consumption_metrics()
+            assert cost.native_value == expected
+
+        assert runtime.store.get_consumption_slots()[0]["energy_cost"] == pytest.approx(0.009)
+        assert runtime.latest_consumption_metrics["cost_today"] == pytest.approx(0.009)
+        assert runtime.latest_consumption_metrics["avg_paid_price_today"] == pytest.approx(0.1)
+
+    asyncio.run(scenario())
 
 
 def test_timeline_sensors_expose_values_and_publish_only_meaningful_changes(tmp_path, monkeypatch):

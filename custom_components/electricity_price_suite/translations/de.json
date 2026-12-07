@@ -79,7 +79,7 @@
           "timeline_name": "Ein eindeutiger Name für den Tarif oder Zweck dieser Timeline.",
           "billing_slot_minutes": "Wähle das Zeitintervall, in dem sich dein Strompreis ändert.",
           "cache_retention_days": "Anzahl der Tage, deren Preis-Slots für Rückblickstatistiken gespeichert werden.",
-          "round_decimals": "Nachkommastellen für angezeigte Preise und Verbrauchssummen."
+          "round_decimals": "Nachkommastellen für aktuelle Preise, Preise in der Zeitreihe und Verbrauchssummen. Kosten und bezahlte Durchschnittspreise werden immer mit zwei Nachkommastellen ausgegeben."
         }
       },
       "provider_count": {
@@ -397,7 +397,7 @@
         "data_description": {
           "billing_slot_minutes": "Wähle das Zeitintervall, in dem sich dein Strompreis ändert.",
           "cache_retention_days": "Anzahl der Tage, deren Preis-Slots für Rückblickstatistiken gespeichert werden.",
-          "round_decimals": "Nachkommastellen für angezeigte Preise und Verbrauchssummen."
+          "round_decimals": "Nachkommastellen für aktuelle Preise, Preise in der Zeitreihe und Verbrauchssummen. Kosten und bezahlte Durchschnittspreise werden immer mit zwei Nachkommastellen ausgegeben."
         }
       }
     },
